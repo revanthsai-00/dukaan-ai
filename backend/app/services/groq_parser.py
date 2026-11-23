@@ -1,0 +1,97 @@
+import json
+from decimal import Decimal, InvalidOperation
+from groq import Groq
+from app.core.config import settings
+from app.schemas.sale import CreditParseResult, DataQueryParseResult, ParseResult
+
+SYSTEM_PROMPT = """You are Dukaan AI, an assistant for Indian small shop owners. Understand Telugu, English and mixed Telugu-English (Tanglish) shop commands. Extract only facts explicitly stated. For a sale, identify product_name, quantity and unit_price. If the user gives a total price but not a unit price, calculate unit_price only when quantity is explicit and division is exact; otherwise ask a clarification. Never invent missing values. Supported intents: sale, question, unknown. Return JSON only with keys intent, product_name, quantity, unit_price, reply. quantity and unit_price must be numbers or null. For incomplete sale commands, use intent sale, missing fields null, and ask a concise clarification in reply. Do not claim a transaction has been saved."""
+
+class GroqParser:
+    def __init__(self):
+        self.client = Groq(api_key=settings.groq_api_key) if settings.groq_api_key else None
+
+    def parse(self, text: str) -> ParseResult:
+        if not self.client:
+            raise RuntimeError("GROQ_API_KEY is missing. Add it to backend/.env and restart the API.")
+        response = self.client.chat.completions.create(
+            model=settings.groq_model,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": text},
+            ],
+            temperature=0,
+            max_completion_tokens=400,
+            response_format={"type": "json_object"},
+        )
+        content = response.choices[0].message.content or "{}"
+        data = json.loads(content)
+        try:
+            return ParseResult(**data)
+        except (ValueError, InvalidOperation) as exc:
+            raise RuntimeError("Groq returned an invalid transaction. Please try rephrasing.") from exc
+
+    def parse_credit(self, text: str, pending: dict | None) -> CreditParseResult:
+        if not self.client:
+            raise RuntimeError("GROQ_API_KEY is missing. Add it to backend/.env and restart the API.")
+        system_prompt = """You are Dukaan AI, helping Indian shop owners record customer credit (Khata).
+Understand Telugu, English, and Roman Telugu/Tanglish, including commands such as
+'Ramesh ki 500 rupees credit ichanu' (I gave Ramesh 500 rupees worth of goods on credit).
+Extract facts stated in THIS message only; use pending context only to understand short answers.
+Supported intents: credit (goods given on credit), repayment (a customer paid money back), correction (answer or edit the current draft), confirm, cancel, other.
+When pending context exists, classify short answers and edits as correction. A new independently
+stated credit must use credit; the app will keep the current draft intact and ask the user to
+resolve it first. Return only JSON with keys
+intent, customer_name, amount, product_name, quantity, unit_price, items, reply. Numbers must be
+JSON numbers or null. items must be an array or null. A single item can use product_name,
+quantity, and unit_price with items null. For several products with separate quantities or
+prices, use items as [{"product_name":"gold chain","quantity":3,"unit_price":1000}, ...]
+and set product_name, quantity, and unit_price to null. For a credit, amount means total credit given, not a payment received.
+For repayment, extract only customer_name and amount; product_name, quantity, and unit_price
+must be null. Understand phrases such as 'Ramesh paid 200 rupees', 'Ramesh 200 ichadu',
+and Telugu equivalents as repayments.
+Do not invent a customer, product, quantity, amount, or price. For corrections, return only
+the corrected fields stated in this message. Classify a clear yes/confirm as confirm and a
+clear cancel/stop as cancel. For other intents ask a concise next question in the same
+language/script style as the user's latest message. When a customer and amount are known
+but product or quantity is missing, explicitly ask which product and how many were given.
+For multiple items, preserve every stated item and its own quantity and price. Never collapse
+different items into one product, quantity, or unit price.
+Never say a credit was saved; the app
+requires a separate explicit confirmation after all details are complete."""
+        response = self.client.chat.completions.create(
+            model=settings.groq_model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": json.dumps({"pending": pending, "message": text}, ensure_ascii=False)},
+            ],
+            temperature=0,
+            max_completion_tokens=400,
+            response_format={"type": "json_object"},
+        )
+        content = response.choices[0].message.content or "{}"
+        try:
+            return CreditParseResult(**json.loads(content))
+        except (ValueError, InvalidOperation) as exc:
+            raise RuntimeError("Groq returned an invalid credit update. Please try rephrasing.") from exc
+
+    def parse_data_query(self, question: str) -> DataQueryParseResult:
+        if not self.client:
+            raise RuntimeError("GROQ_API_KEY is missing. Add it to backend/.env and restart the API.")
+        system_prompt = """Classify a Dukaan AI shop-data question. Understand English, Telugu, and Roman Telugu.
+Return JSON only with keys intent and customer_name. Supported intents are:
+customer_balance (one customer's outstanding amount), customer_history (one customer's credits and repayments),
+total_outstanding (all customers' total outstanding), top_debtors (customers ordered by outstanding),
+recent_credits, recent_repayments, sales_today, and unknown.
+Extract customer_name only when the question is about one customer. Do not produce SQL, do not invent names,
+and use unknown for requests outside these supported read-only reports."""
+        response = self.client.chat.completions.create(
+            model=settings.groq_model,
+            messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": question}],
+            temperature=0,
+            max_completion_tokens=200,
+            response_format={"type": "json_object"},
+        )
+        try:
+            return DataQueryParseResult(**json.loads(response.choices[0].message.content or "{}"))
+        except (ValueError, InvalidOperation) as exc:
+            raise RuntimeError("Groq could not understand that data question. Please try rephrasing.") from exc
