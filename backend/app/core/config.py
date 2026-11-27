@@ -2,7 +2,7 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
-    database_url: str = "postgresql+psycopg://dukaan:dukaan_dev_password@localhost:5432/dukaan"
+    database_url: str
     groq_api_key: str = ""
     groq_model: str = "qwen/qwen3.8-27b"
     frontend_origin: str = "http://localhost:5173"
@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     @field_validator("database_url", mode="before")
     @classmethod
     def use_psycopg_driver(cls, value: str) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("DATABASE_URL must be set to a reachable PostgreSQL connection URL.")
         for prefix in ("postgres://", "postgresql://"):
             if value.startswith(prefix):
                 return f"postgresql+psycopg://{value[len(prefix):]}"

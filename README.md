@@ -23,7 +23,7 @@ docker compose up --build
 
 Open the app at http://localhost:3000. The backend API is at http://localhost:8000 and its interactive docs are at http://localhost:8000/docs.
 
-The app and dashboard start without a Groq key. Sales voice entry, Khata conversation parsing, and natural-language shop-data questions need `GROQ_API_KEY`; without it, those actions return an explicit “GROQ_API_KEY is not set” message. Add a key to `.env` only if you want those AI features. The key is never required to build or open the main screen.
+The app and dashboard start without a Groq key. Sales voice entry, Khata conversation parsing, and natural-language shop-data questions need `GROQ_API_KEY`; without it, those actions return an explicit “GROQ_API_KEY is not set” message. Add a key to `.env` only if you want those AI features. The key is never required to build or open the main screen. `DATABASE_URL` is required; the backend fails with a configuration error rather than silently trying `localhost` if it is missing.
 
 PostgreSQL data is kept in the `dukaan_pgdata` Docker volume. To stop the app while preserving data, run `docker compose down`. To start it again, run `docker compose up -d`. The database port and backend port are also published for local development.
 

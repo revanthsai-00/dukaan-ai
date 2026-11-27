@@ -1,0 +1,25 @@
+import unittest
+
+from pydantic import ValidationError
+
+from app.core.config import Settings
+
+
+class SettingsTests(unittest.TestCase):
+    def test_requires_database_url_instead_of_defaulting_to_localhost(self):
+        with self.assertRaises(ValidationError):
+            Settings(_env_file=None)
+
+    def test_normalizes_railway_postgresql_url_for_psycopg(self):
+        settings = Settings(
+            _env_file=None,
+            database_url="postgresql://user:password@postgres.railway.internal:5432/app",
+        )
+        self.assertEqual(
+            settings.database_url,
+            "postgresql+psycopg://user:password@postgres.railway.internal:5432/app",
+        )
+
+    def test_keeps_explicit_psycopg_url_unchanged(self):
+        url = "postgresql+psycopg://user:password@db.example:5432/app"
+        self.assertEqual(Settings(_env_file=None, database_url=url).database_url, url)
