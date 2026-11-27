@@ -10,6 +10,13 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             Settings(_env_file=None)
 
+    def test_rejects_empty_database_url_with_clear_message(self):
+        with self.assertRaisesRegex(
+            ValidationError,
+            "DATABASE_URL is empty or missing; no PostgreSQL connection was attempted.",
+        ):
+            Settings(_env_file=None, database_url="")
+
     def test_normalizes_railway_postgresql_url_for_psycopg(self):
         settings = Settings(
             _env_file=None,

@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     @classmethod
     def use_psycopg_driver(cls, value: str) -> str:
         if not isinstance(value, str) or not value.strip():
-            raise ValueError("DATABASE_URL must be set to a reachable PostgreSQL connection URL.")
+            raise ValueError("DATABASE_URL is empty or missing; no PostgreSQL connection was attempted.")
         for prefix in ("postgres://", "postgresql://"):
             if value.startswith(prefix):
                 return f"postgresql+psycopg://{value[len(prefix):]}"

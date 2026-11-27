@@ -85,7 +85,7 @@ Railway can build this repository using the root `Dockerfile`, which builds the 
 1. Push the repository to GitHub and create an empty Railway project.
 2. Add a Railway PostgreSQL database.
 3. Add one service from this GitHub repository. Leave the root directory as `/` so Railway detects the root `Dockerfile` and uses Docker to build the complete app instead of analyzing the repository with Railpack.
-4. On the app service, add `DATABASE_URL` as a Railway reference to the PostgreSQL service's `DATABASE_URL` (for example `${{Postgres.DATABASE_URL}}`, where `Postgres` is the exact database service name). The app automatically adapts Railway's standard PostgreSQL URL for its psycopg driver. Add `GROQ_API_KEY` only if you want AI features.
+4. On the app service, add `DATABASE_URL` using Railway's reference picker to select the PostgreSQL service's `DATABASE_URL`. If entering it manually, use `${{Postgres.DATABASE_URL}}`, replacing `Postgres` with the exact database service name. Make sure the database has this variable, both services are in the same Railway environment, and deploy/apply the staged variable change. The app automatically adapts Railway's standard PostgreSQL URL for its psycopg driver. Add `GROQ_API_KEY` only if you want AI features.
 5. In the service's networking settings, generate a public domain and set the service's target port to `8000`. The container uses Railway's `PORT` variable when provided.
 6. Attach persistent storage to PostgreSQL.
 
