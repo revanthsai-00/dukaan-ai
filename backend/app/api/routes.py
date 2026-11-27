@@ -7,10 +7,10 @@ from app.db.session import get_db
 from app.models.inventory import InventoryItem
 from app.models.sale import Sale
 from app.models.credit import CreditRepayment, CreditTransaction, CreditTransactionItem, Customer
-from app.schemas.sale import CreditConversationInput, CreditConversationOut, CreditOut, CustomerBalanceOut, CustomerKhataOut, DataQueryInput, DataQueryOut, InventoryItemOut, InventoryReceiptInput, RepaymentOut, SaleCreate, SaleOut
+from app.schemas.sale import CreditConversationInput, CreditConversationOut, CreditOut, CustomerBalanceOut, CustomerKhataOut, DataQueryInput, DataQueryOut, InventoryItemOut, InventoryReceiptInput, InventoryReceiptOut, RepaymentOut, SaleCreate, SaleOut
 from app.services.groq_parser import GroqParser
 from app.services.credit_conversation import answer_data_question, customer_balances, customer_history, get_credit_conversation, process_credit_message
-from app.services.inventory import InventoryError, deduct_stock, receive_stock
+from app.services.inventory import InventoryError, deduct_stock, receive_stock_batch
 
 router = APIRouter(prefix="/api")
 parser = GroqParser()
@@ -40,7 +40,7 @@ def list_inventory(db: Session = Depends(get_db)):
     ).all()
 
 
-@router.post("/inventory/receive", response_model=InventoryItemOut)
+@router.post("/inventory/receive", response_model=InventoryReceiptOut)
 def receive_inventory(payload: InventoryReceiptInput, db: Session = Depends(get_db)):
     text = payload.text.strip()
     if not text:
@@ -51,12 +51,21 @@ def receive_inventory(payload: InventoryReceiptInput, db: Session = Depends(get_
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     if parsed.intent != "stock_received":
         raise HTTPException(status_code=422, detail=parsed.reply or "Describe goods received into the shop.")
-    if not parsed.product_name or parsed.quantity is None:
-        raise HTTPException(status_code=422, detail=parsed.reply or "Include the product name and quantity received.")
-    if parsed.quantity <= 0 or parsed.quantity > Decimal("999999999"):
-        raise HTTPException(status_code=422, detail="Received quantity must be greater than zero and within the supported range.")
+    entries = (
+        [(item.product_name, item.quantity) for item in parsed.items]
+        if parsed.items
+        else [(parsed.product_name, parsed.quantity)]
+        if parsed.product_name and parsed.quantity is not None
+        else []
+    )
+    if not entries:
+        raise HTTPException(status_code=422, detail=parsed.reply or "Include each received product and its quantity.")
+    if len(entries) > 100:
+        raise HTTPException(status_code=422, detail="A single stock receipt can contain at most 100 products.")
+    if any(not name.strip() or quantity <= 0 or quantity > Decimal("999999999") for name, quantity in entries):
+        raise HTTPException(status_code=422, detail="Each product needs a name and a positive quantity within the supported range.")
     try:
-        return receive_stock(db, parsed.product_name, parsed.quantity)
+        return {"items": receive_stock_batch(db, entries)}
     except InventoryError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc

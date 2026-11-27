@@ -22,26 +22,42 @@ def normalize_product_name(product_name: str) -> str:
     return " ".join(product_name.casefold().split())
 
 
-def receive_stock(db: Session, product_name: str, quantity: Decimal) -> InventoryItem:
-    normalized_name = normalize_product_name(product_name)
-    item = db.scalar(
-        select(InventoryItem)
-        .where(InventoryItem.normalized_name == normalized_name)
-        .with_for_update()
-    )
-    if item is None:
-        item = InventoryItem(
-            product_name=" ".join(product_name.split()),
-            normalized_name=normalized_name,
-            quantity_on_hand=quantity,
+def receive_stock_batch(db: Session, entries: list[tuple[str, Decimal]]) -> list[InventoryItem]:
+    totals: dict[str, tuple[str, Decimal]] = {}
+    for product_name, quantity in entries:
+        normalized_name = normalize_product_name(product_name)
+        if normalized_name in totals:
+            display_name, total = totals[normalized_name]
+            totals[normalized_name] = (display_name, total + quantity)
+        else:
+            totals[normalized_name] = (" ".join(product_name.split()), quantity)
+
+    items = []
+    for normalized_name, (product_name, quantity) in totals.items():
+        item = db.scalar(
+            select(InventoryItem)
+            .where(InventoryItem.normalized_name == normalized_name)
+            .with_for_update()
         )
-        db.add(item)
-    else:
-        item.quantity_on_hand += quantity
-        item.product_name = " ".join(product_name.split())
+        if item is None:
+            item = InventoryItem(
+                product_name=product_name,
+                normalized_name=normalized_name,
+                quantity_on_hand=quantity,
+            )
+            db.add(item)
+        else:
+            item.quantity_on_hand += quantity
+            item.product_name = product_name
+        items.append(item)
     db.commit()
-    db.refresh(item)
-    return item
+    for item in items:
+        db.refresh(item)
+    return items
+
+
+def receive_stock(db: Session, product_name: str, quantity: Decimal) -> InventoryItem:
+    return receive_stock_batch(db, [(product_name, quantity)])[0]
 
 
 def deduct_stock(db: Session, product_name: str, quantity: Decimal) -> InventoryItem:

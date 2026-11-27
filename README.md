@@ -6,7 +6,7 @@ Voice-first bookkeeping for small shops. The React dashboard, FastAPI backend, a
 
 - Daily sales totals, transaction count, average sale, and recent sales dashboard.
 - Natural-language sale entry in English, Telugu, or mixed Telugu-English.
-- Inventory balances with natural-language stock-receipt entry; sales and confirmed Khata credits deduct stock automatically.
+- Inventory balances with single- or multi-product natural-language stock-receipt entry (for example, “Received 100 rice bags and 50 oil tins”); sales and confirmed Khata credits deduct stock automatically.
 - New products are created when stock is first received. Sales for untracked products or quantities above available stock are rejected.
 - Customer Khata/credit conversations that ask for missing details and require confirmation before saving.
 - Customer balances, credit and repayment history, and read-only questions about shop data.
@@ -61,7 +61,7 @@ Open http://localhost:5173. Vite proxies `/api` requests to the local FastAPI se
 
 - `GET /api/health`, `GET /api/summary`, `GET /api/sales`
 - `GET /api/inventory` — current product quantities
-- `POST /api/inventory/receive` body: `{"text":"Received 1000 rice bags"}` — add received stock
+- `POST /api/inventory/receive` body: `{"text":"Received 100 rice bags and 50 oil tins"}` — add one or more received products
 - `POST /api/sales/voice` — parse and record a sale from text
 - `POST /api/sales/manual` — record a sale with explicit fields
 - `POST /api/khata/conversation` and `GET /api/khata/conversation/{conversation_id}`

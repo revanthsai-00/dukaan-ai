@@ -35,12 +35,17 @@ class GroqParser:
             raise RuntimeError("GROQ_API_KEY is not set. Add it to your environment to use voice inventory entry.")
         system_prompt = """You are Dukaan AI, helping Indian small shop owners record newly received stock.
 Understand English, Telugu, and mixed Telugu-English (Tanglish). Extract only facts explicitly stated.
-Supported intents: stock_received and unknown. Return JSON only with keys intent, product_name, quantity, reply.
-For stock_received, identify the product name and the number of units received. Do not invent missing fields.
+Supported intents: stock_received and unknown. Return JSON only with keys intent, product_name, quantity, items, reply.
+For one received product, identify product_name and quantity and set items null.
+For several distinct products, return every product and quantity in items as
+[{"product_name":"rice bags","quantity":100},{"product_name":"oil tins","quantity":50}]
+and set product_name and quantity null. Never merge distinct products or omit stated items.
+Do not invent missing fields.
 Do not extract prices or sales. If the message describes selling goods rather than receiving stock, use unknown.
 If product or quantity is missing, use stock_received with the missing field null and ask a short clarification.
 Examples: "Received 1000 rice bags" -> stock_received, rice bags, 1000.
-"Got 50 milk packets delivered" -> stock_received, milk packets, 50."""
+"Got 50 milk packets delivered" -> stock_received, milk packets, 50.
+"Received 100 rice bags and 50 oil tins" -> stock_received with both items in the items array."""
         response = self.client.chat.completions.create(
             model=settings.groq_model,
             messages=[

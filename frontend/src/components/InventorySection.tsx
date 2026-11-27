@@ -27,8 +27,8 @@ export function InventorySection() {
     setError('')
     setMessage('')
     try {
-      const item = await receiveInventory(text.trim())
-      setMessage(`Stock updated: ${quantity(item.quantity_on_hand)} ${item.product_name} on hand.`)
+      const receipt = await receiveInventory(text.trim())
+      setMessage(`Stock updated: ${receipt.items.map(item => `${quantity(item.quantity_on_hand)} ${item.product_name}`).join(', ')} on hand.`)
       setText('')
       await refresh()
     } catch (reason) {
@@ -46,11 +46,11 @@ export function InventorySection() {
     <p className="inventory-intro">Record received goods to add stock. Each sale or confirmed Khata credit deducts stock automatically.</p>
     <form className="inventory-receive" onSubmit={submit}>
       <label className="sr-only" htmlFor="inventory-received">Describe received stock</label>
-      <textarea id="inventory-received" value={text} onChange={event => setText(event.target.value)} placeholder="Try: Received 1000 rice bags"/>
+      <textarea id="inventory-received" value={text} onChange={event => setText(event.target.value)} placeholder="Try: Received 100 rice bags and 50 oil tins"/>
       <button type="submit" disabled={busy || !text.trim()}>{busy ? 'Adding…' : 'Add received stock'} <Send size={14}/></button>
     </form>
     <div className="inventory-examples">
-      <button type="button" onClick={() => setText('Received 1000 rice bags')}>“Received 1000 rice bags”</button>
+      <button type="button" onClick={() => setText('Received 100 rice bags and 50 oil tins')}>“Received 100 rice bags and 50 oil tins”</button>
       <button type="button" onClick={() => setText('Got 50 milk packets delivered')}>“Got 50 milk packets delivered”</button>
     </div>
     {message && <div className="notice success">{message}</div>}

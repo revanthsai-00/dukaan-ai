@@ -30,7 +30,13 @@ class InventoryReceiptParseResult(BaseModel):
     intent: str
     product_name: str | None = None
     quantity: Decimal | None = None
+    items: list["InventoryReceiptItem"] | None = None
     reply: str = ""
+
+
+class InventoryReceiptItem(BaseModel):
+    product_name: str = Field(min_length=1, max_length=160)
+    quantity: Decimal = Field(gt=0)
 
 
 class InventoryReceiptInput(BaseModel):
@@ -43,6 +49,10 @@ class InventoryItemOut(BaseModel):
     product_name: str
     quantity_on_hand: Decimal
     updated_at: datetime
+
+
+class InventoryReceiptOut(BaseModel):
+    items: list[InventoryItemOut]
 
 
 class CreditParseResult(BaseModel):
