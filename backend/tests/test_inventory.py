@@ -32,11 +32,14 @@ class FakeParser:
             quantity=Decimal("10"),
         )
 
-    def parse(self, text):
+    def parse(self, text, inventory_products=None):
         sold_quantity = Decimal("18") if "18" in text else Decimal("3")
+        product_name = "rice bags"
+        if "ధనియా" in text and inventory_products:
+            product_name = next((name for name in inventory_products if name.casefold() == "dhania"), "ధనియా")
         return ParseResult(
             intent="sale",
-            product_name="rice bags",
+            product_name=product_name,
             quantity=sold_quantity,
             unit_price=Decimal("20"),
             reply="",
@@ -124,3 +127,39 @@ class InventoryTests(unittest.TestCase):
             rice = db.scalar(select(InventoryItem).where(InventoryItem.normalized_name == "rice bags"))
             self.assertEqual(rice.quantity_on_hand, Decimal("17.000"))
             self.assertEqual(len(sales), 1)
+
+    def test_voice_sale_uses_catalog_name_for_telugu_product_transliteration(self):
+        self.db.close()
+        self.engine.dispose()
+        self.engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine, expire_on_commit=False)
+        self.db = self.Session()
+        receive_stock(self.db, "Dhania", Decimal("10"))
+        app = FastAPI()
+        app.include_router(router)
+
+        def override_get_db():
+            db = self.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+        client = TestClient(app)
+        with patch("app.api.routes.parser", FakeParser()):
+            response = client.post(
+                "/api/sales/voice",
+                json={"text": "ధనియా 2 కిలోలు 20 రూపాయలకు అమ్మాను"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["product_name"], "Dhania")
+        with self.Session() as db:
+            item = db.scalar(select(InventoryItem).where(InventoryItem.normalized_name == "dhania"))
+            self.assertEqual(item.quantity_on_hand, Decimal("7.000"))

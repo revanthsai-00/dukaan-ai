@@ -76,7 +76,10 @@ def create_sale_from_text(payload: dict, db: Session = Depends(get_db)):
     if not text or len(text) > 2000:
         raise HTTPException(status_code=422, detail="Enter a transaction under 2,000 characters.")
     try:
-        parsed = parser.parse(text)
+        inventory_products = db.scalars(
+            select(InventoryItem.product_name).order_by(InventoryItem.normalized_name)
+        ).all()
+        parsed = parser.parse(text, inventory_products=inventory_products)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     if parsed.intent != "sale":

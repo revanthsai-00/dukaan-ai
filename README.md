@@ -7,7 +7,7 @@ Voice-first bookkeeping for small shops. The React dashboard, FastAPI backend, a
 - Daily sales totals, transaction count, average sale, and recent sales dashboard.
 - Natural-language sale entry in English, Telugu, or mixed Telugu-English.
 - Inventory balances with single- or multi-product natural-language stock-receipt entry (for example, “Received 100 rice bags and 50 oil tins”); sales and confirmed Khata credits deduct stock automatically.
-- New products are created when stock is first received. Sales for untracked products or quantities above available stock are rejected.
+- New products are created when stock is first received. Sales use the tracked inventory catalog to match clear Telugu/English product-name variants to the stored name; untracked products or quantities above available stock are rejected.
 - Customer Khata/credit conversations that ask for missing details and require confirmation before saving.
 - Customer balances, credit and repayment history, and read-only questions about shop data.
 - Persistent sales, credit, repayments, and in-progress Khata conversations in PostgreSQL.
