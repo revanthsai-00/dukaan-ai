@@ -1,4 +1,4 @@
-const API = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
+const API = import.meta.env.VITE_API_BASE_URL ?? ''
 export type Sale = { id: number; product_name: string; quantity: string; unit_price: string; total_amount: string; source_text: string; created_at: string }
 export type Summary = { today_sales: string; transactions: number; currency: string }
 export type CreditItem = { product_name: string; quantity: string; unit_price: string }

@@ -1,20 +1,57 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: dukaan-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: dukaan
-      POSTGRES_PASSWORD: dukaan_dev_password
-      POSTGRES_DB: dukaan
+      POSTGRES_USER: ${POSTGRES_USER:-dukaan}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dukaan_local_password}
+      POSTGRES_DB: ${POSTGRES_DB:-dukaan}
     ports:
       - "5432:5432"
     volumes:
       - dukaan_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U dukaan -d dukaan"]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-dukaan}:${POSTGRES_PASSWORD:-dukaan_local_password}@postgres:5432/${POSTGRES_DB:-dukaan}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    environment:
+      BACKEND_URL: ${BACKEND_URL:-http://backend:8000}
+      NGINX_ENVSUBST_FILTER: ^BACKEND_URL$
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
 volumes:
   dukaan_pgdata:

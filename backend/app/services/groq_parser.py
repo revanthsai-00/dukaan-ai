@@ -12,7 +12,7 @@ class GroqParser:
 
     def parse(self, text: str) -> ParseResult:
         if not self.client:
-            raise RuntimeError("GROQ_API_KEY is missing. Add it to backend/.env and restart the API.")
+            raise RuntimeError("GROQ_API_KEY is not set. Add it to your environment to use AI transaction entry.")
         response = self.client.chat.completions.create(
             model=settings.groq_model,
             messages=[
@@ -32,7 +32,7 @@ class GroqParser:
 
     def parse_credit(self, text: str, pending: dict | None) -> CreditParseResult:
         if not self.client:
-            raise RuntimeError("GROQ_API_KEY is missing. Add it to backend/.env and restart the API.")
+            raise RuntimeError("GROQ_API_KEY is not set. Add it to your environment to use AI credit entry.")
         system_prompt = """You are Dukaan AI, helping Indian shop owners record customer credit (Khata).
 Understand Telugu, English, and Roman Telugu/Tanglish, including commands such as
 'Ramesh ki 500 rupees credit ichanu' (I gave Ramesh 500 rupees worth of goods on credit).
@@ -76,7 +76,7 @@ requires a separate explicit confirmation after all details are complete."""
 
     def parse_data_query(self, question: str) -> DataQueryParseResult:
         if not self.client:
-            raise RuntimeError("GROQ_API_KEY is missing. Add it to backend/.env and restart the API.")
+            raise RuntimeError("GROQ_API_KEY is not set. Add it to your environment to use AI shop-data questions.")
         system_prompt = """Classify a Dukaan AI shop-data question. Understand English, Telugu, and Roman Telugu.
 Return JSON only with keys intent and customer_name. Supported intents are:
 customer_balance (one customer's outstanding amount), customer_history (one customer's credits and repayments),

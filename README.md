@@ -1,93 +1,92 @@
-# Dukaan AI — MVP 0.2
+# Dukaan AI
 
-Voice-first bookkeeping starter for small shops. Stack: React + TypeScript + Vite, FastAPI, PostgreSQL, Groq. Wispr Flow is used as desktop dictation into the transaction text box; no Wispr API is assumed.
+Voice-first bookkeeping for small shops. The React dashboard, FastAPI backend, and PostgreSQL database run together with Docker Compose. Groq powers natural-language entry when configured; it is optional for startup.
 
-## Prerequisites
-- Python 3.11+
-- Node.js 20+
-- Docker Desktop (for PostgreSQL)
-- A Groq API key from https://console.groq.com/keys
-- Wispr Flow desktop app (optional, for dictation)
+## Features
 
-## 1. Start PostgreSQL
-From the project root:
+- Daily sales totals, transaction count, average sale, and recent sales dashboard.
+- Natural-language sale entry in English, Telugu, or mixed Telugu-English.
+- Customer Khata/credit conversations that ask for missing details and require confirmation before saving.
+- Customer balances, credit and repayment history, and read-only questions about shop data.
+- Persistent sales, credit, repayments, and in-progress Khata conversations in PostgreSQL.
+- Optional Wispr Flow desktop dictation; the app receives typed text and does not connect to a Wispr API.
+- OpenAPI documentation and health endpoint for operating the backend.
+
+## Run the complete application
+
+Requires Docker Desktop or another Docker Compose-compatible runtime.
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+Open the app at http://localhost:3000. The backend API is at http://localhost:8000 and its interactive docs are at http://localhost:8000/docs.
+
+The app and dashboard start without a Groq key. Sales voice entry, Khata conversation parsing, and natural-language shop-data questions need `GROQ_API_KEY`; without it, those actions return an explicit “GROQ_API_KEY is not set” message. Add a key to `.env` only if you want those AI features. The key is never required to build or open the main screen.
+
+PostgreSQL data is kept in the `dukaan_pgdata` Docker volume. To stop the app while preserving data, run `docker compose down`. To start it again, run `docker compose up -d`. The database port and backend port are also published for local development.
+
+## Local development
+
+Start the database from the project root:
 
 ```bash
 docker compose up -d postgres
 ```
 
-## 2. Configure and start the API
+Run the backend in another terminal:
 
 ```bash
 cd backend
 python3 -m venv .venv
-source .venv/bin/activate  # Windows: .venv\\Scripts\\activate
+source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
-```
-
-Edit `backend/.env` and set `GROQ_API_KEY`. The model is configurable with `GROQ_MODEL`; check the current model availability in your Groq console if the default is unavailable.
-
-```bash
 uvicorn app.main:app --reload --port 8000
 ```
 
-API docs: http://localhost:8000/docs
-
-## 3. Start the React app
-In a second terminal, from the project root:
+Run the frontend in a third terminal:
 
 ```bash
 cd frontend
-npm install
-cp .env.example .env
+npm ci
 npm run dev
 ```
 
-Open http://localhost:5173.
-
-## 4. Try it
-Enter or dictate:
-
-`I sold 10 milk packets at 30 rupees each`
-
-Expected: product `milk packets`, quantity `10`, unit price `30`, total `₹300`. Review the text before clicking Record sale. The API validates the extracted fields and persists the transaction.
-
-Telugu / mixed-language example to test with your Groq model:
-
-`ఈరోజు 10 పాల ప్యాకెట్లు ఒక్కొక్కటి 30 రూపాయలకు అమ్మాను`
+Open http://localhost:5173. Vite proxies `/api` requests to the local FastAPI server.
 
 ## API endpoints
-- `GET /api/health`
-- `GET /api/summary`
-- `GET /api/sales`
-- `POST /api/sales/voice` body: `{"text":"Sold 10 milk packets at 30 rupees each"}`
-- `POST /api/sales/manual`
-- `POST /api/khata/conversation` body: `{"conversation_id":"...","text":"Ramesh ki 500 rupees credit ichanu"}`
-- `GET /api/khata/conversation/{conversation_id}`
-- `GET /api/khata/customers` — customer-wise outstanding credit
-- `GET /api/khata/customers/{customer_id}` — complete customer Khata history and running balance
-- `POST /api/khata/query` body: `{"question":"How much does Jahnavi owe?"}` — safe read-only data questions
-- `GET /api/khata/credits` — recent confirmed credit entries
-- `GET /api/khata/repayments` — recent confirmed customer repayments
 
-## Credit conversation
-Khata conversations keep their pending fields in PostgreSQL using a browser-persisted conversation ID. Dukaan asks for the customer, amount, product, and quantity as needed. It derives a unit price only when it matches the stated total to paise precision, then requires a separate `confirm` before creating a credit entry. `cancel` clears the pending details without saving. Customer repayments such as `Ramesh paid 200 rupees` also require confirmation and reduce the outstanding balance without changing the original credit entries.
+- `GET /api/health`, `GET /api/summary`, `GET /api/sales`
+- `POST /api/sales/voice` — parse and record a sale from text
+- `POST /api/sales/manual` — record a sale with explicit fields
+- `POST /api/khata/conversation` and `GET /api/khata/conversation/{conversation_id}`
+- `GET /api/khata/customers` and `GET /api/khata/customers/{customer_id}`
+- `POST /api/khata/query` — answer supported read-only shop-data questions
+- `GET /api/khata/credits` and `GET /api/khata/repayments`
 
-## Run tests
-From the project root:
+## Tests
 
 ```bash
 cd backend && .venv/bin/python -m unittest discover -s tests -v
 cd ../frontend && npm test
 ```
 
-## Wispr Flow setup
-Install Wispr Flow on your Mac, grant microphone and Accessibility permissions, select Telugu and English if available in your language settings, then use its dictation shortcut while the Dukaan AI textarea is focused. Flow inserts dictated text into the focused field; review it before saving. This MVP does not call a Wispr API or upload audio to Wispr from our backend.
+## Deployment notes
 
-## Current MVP boundaries
-- One local shop workspace; no authentication or multi-tenant isolation yet.
-- Sales ledger and a customer-wise Khata credit ledger. Inventory, purchases, and expenses remain future milestones.
-- Dashboard day boundary is UTC in this MVP; configure the shop timezone before production.
-- SQLAlchemy `create_all` is for local prototyping. Add Alembic migrations, authentication, audit trails, backups, rate limiting, and tenant isolation before production.
-- LLM extraction is not trusted as an accounting authority. Confirm the dictated text and extracted values; add explicit review/approval UX before production.
+The root `docker-compose.yml` builds and starts the web app, API, and database; publish port `3000` to expose the main screen. Copy `.env.example` to `.env` and set a strong, unique `POSTGRES_PASSWORD` before deploying. Set `GROQ_API_KEY` only when using the AI features. Do not commit `.env` or credentials.
+
+Make the GitHub repository public in its GitHub repository settings if the deployment evaluator needs to clone it. Deploy on a host that supports Docker Compose and persistent volumes; attach a durable volume for PostgreSQL data. This MVP is not production-hardened: add authentication/tenant isolation, database migrations, backups, rate limiting, audit trails, and shop timezone configuration before using it with real shop data.
+
+### Railway
+
+Railway maps Compose services to separate Railway services rather than running the Compose file directly. To deploy this project there:
+
+1. Push the repository to GitHub and create an empty Railway project.
+2. Add a Railway PostgreSQL database.
+3. Add a backend service named `backend` from the GitHub repository. Set its root directory to `/backend`; Railway will use `backend/Dockerfile`. Add `DATABASE_URL` as `postgresql+psycopg://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}@${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}`. Add `GROQ_API_KEY` only if you want AI features.
+4. Add a frontend service from the same repository. Set its root directory to `/frontend`; Railway will use `frontend/Dockerfile`. Set `BACKEND_URL` to `http://backend.railway.internal:8000` and `NGINX_ENVSUBST_FILTER` to `^BACKEND_URL$`.
+5. Generate a public domain for the frontend service and set its target port to `80`. Keep the backend private; it listens on port `8000`.
+6. Connect the backend service to the PostgreSQL service using Railway's variable references and attach persistent storage to the database.
+
+The GitHub repository is currently public. Railway deployment itself still requires connecting the repository and setting service variables in your Railway account.
