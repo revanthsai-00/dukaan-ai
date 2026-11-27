@@ -6,6 +6,8 @@ Voice-first bookkeeping for small shops. The React dashboard, FastAPI backend, a
 
 - Daily sales totals, transaction count, average sale, and recent sales dashboard.
 - Natural-language sale entry in English, Telugu, or mixed Telugu-English.
+- Inventory balances with natural-language stock-receipt entry; sales and confirmed Khata credits deduct stock automatically.
+- New products are created when stock is first received. Sales for untracked products or quantities above available stock are rejected.
 - Customer Khata/credit conversations that ask for missing details and require confirmation before saving.
 - Customer balances, credit and repayment history, and read-only questions about shop data.
 - Persistent sales, credit, repayments, and in-progress Khata conversations in PostgreSQL.
@@ -58,6 +60,8 @@ Open http://localhost:5173. Vite proxies `/api` requests to the local FastAPI se
 ## API endpoints
 
 - `GET /api/health`, `GET /api/summary`, `GET /api/sales`
+- `GET /api/inventory` — current product quantities
+- `POST /api/inventory/receive` body: `{"text":"Received 1000 rice bags"}` — add received stock
 - `POST /api/sales/voice` — parse and record a sale from text
 - `POST /api/sales/manual` — record a sale with explicit fields
 - `POST /api/khata/conversation` and `GET /api/khata/conversation/{conversation_id}`
@@ -74,7 +78,7 @@ cd ../frontend && npm test
 
 ## Deployment notes
 
-The root `docker-compose.yml` builds and starts the web app, API, and database; publish port `3000` to expose the main screen. Copy `.env.example` to `.env` and set a strong, unique `POSTGRES_PASSWORD` before deploying. Set `GROQ_API_KEY` only when using the AI features. Do not commit `.env` or credentials.
+The root `docker-compose.yml` builds and starts the web app, API, and database; publish port `3000` to expose the main screen. Copy `.env.example` to `.env` and set a strong, unique `POSTGRES_PASSWORD` before deploying. Set `GROQ_API_KEY` for voice sale, stock-receipt, and Khata parsing. Do not commit `.env` or credentials.
 
 Make the GitHub repository public in its GitHub repository settings if the deployment evaluator needs to clone it. Deploy on a host that supports Docker Compose and persistent volumes; attach a durable volume for PostgreSQL data. This MVP is not production-hardened: add authentication/tenant isolation, database migrations, backups, rate limiting, audit trails, and shop timezone configuration before using it with real shop data.
 

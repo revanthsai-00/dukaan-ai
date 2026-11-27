@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 from app.core.config import settings
 from app.db.session import Base, engine
 from app.models import CreditConversation, CreditRepayment, CreditTransaction, CreditTransactionItem, Customer, Sale  # noqa: F401 - register model metadata
+from app.models.inventory import InventoryItem  # noqa: F401 - register model metadata
 from app.api.routes import router
 
 Base.metadata.create_all(bind=engine)  # MVP only; replace with Alembic migrations before production.

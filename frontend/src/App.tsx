@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ArrowUpRight, AudioLines, IndianRupee, Mic, Package, RefreshCw, Send, Store } from 'lucide-react'
 import { addSaleFromText, getSales, getSummary, type Sale, type Summary } from './lib/api'
 import { StatCard } from './components/StatCard'
+import { InventorySection } from './components/InventorySection'
 import { KhataSection } from './components/KhataSection'
 import './styles.css'
 
@@ -45,6 +46,7 @@ export default function App() {
       <StatCard label="TRANSACTIONS" value={String(summary.transactions)} helper="Sales entries today"/>
       <StatCard label="AVERAGE SALE" value={money(summary.transactions ? Number(summary.today_sales) / summary.transactions : 0)} helper="Per transaction"/>
     </section>
+    <InventorySection />
     <section className="workspace-grid">
       <div className="main-column">
         <section className="voice-card">

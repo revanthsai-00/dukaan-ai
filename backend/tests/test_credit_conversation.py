@@ -6,8 +6,10 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db.session import Base
 from app.models.credit import CreditConversation, CreditRepayment, CreditTransaction, CreditTransactionItem, Customer
+from app.models.inventory import InventoryItem
 from app.schemas.sale import CreditItem, CreditParseResult
 from app.services.credit_conversation import customer_balances, customer_history, process_credit_message
+from app.services.inventory import InsufficientStock
 
 
 class FakeGroqParser:
@@ -26,6 +28,13 @@ class CreditConversationTests(unittest.TestCase):
         Base.metadata.create_all(self.engine)
         self.Session = sessionmaker(bind=self.engine, expire_on_commit=False)
         self.db = self.Session()
+        for product_name in ("rice bags", "rice", "oil tins", "gold chain", "silver chain"):
+            self.db.add(InventoryItem(
+                product_name=product_name,
+                normalized_name=product_name,
+                quantity_on_hand=Decimal("1000"),
+            ))
+        self.db.commit()
 
     def tearDown(self):
         self.db.close()
@@ -51,7 +60,30 @@ class CreditConversationTests(unittest.TestCase):
         self.assertEqual(rows[0].amount, Decimal("500.00"))
         self.assertEqual(rows[0].unit_price, Decimal("100.00"))
         self.assertEqual(customer_balances(self.db)[0]["outstanding"], Decimal("500.00"))
+        rice_stock = self.db.scalar(select(InventoryItem).where(InventoryItem.normalized_name == "rice bags"))
+        self.assertEqual(rice_stock.quantity_on_hand, Decimal("995.000"))
         self.assertIsNone(self.db.get(CreditConversation, "conv-1").pending)
+
+    def test_confirmed_credit_cannot_exceed_inventory_stock(self):
+        parser = FakeGroqParser([
+            CreditParseResult(intent="credit", customer_name="Ramesh", amount=Decimal("500")),
+            CreditParseResult(intent="correction", product_name="rice bags", quantity=Decimal("5")),
+        ])
+        process_credit_message(self.db, "conv-stock", "Ramesh 500 credit", parser)
+        process_credit_message(self.db, "conv-stock", "5 rice bags", parser)
+        rice_stock = self.db.scalar(select(InventoryItem).where(InventoryItem.normalized_name == "rice bags"))
+        rice_stock.quantity_on_hand = Decimal("2")
+        self.db.commit()
+
+        with self.assertRaises(InsufficientStock):
+            process_credit_message(self.db, "conv-stock", "confirm", FakeGroqParser([]))
+        self.db.rollback()
+
+        self.assertEqual(self.db.scalars(select(CreditTransaction)).all(), [])
+        self.assertEqual(
+            self.db.scalar(select(InventoryItem).where(InventoryItem.normalized_name == "rice bags")).quantity_on_hand,
+            Decimal("2.000"),
+        )
 
     def test_correction_changes_pending_details_and_cancel_never_saves(self):
         parser = FakeGroqParser([

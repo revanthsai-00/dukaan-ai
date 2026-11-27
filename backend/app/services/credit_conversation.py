@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.models.credit import CreditConversation, CreditRepayment, CreditTransaction, CreditTransactionItem, Customer
 from app.schemas.sale import CreditParseResult
 from app.services.groq_parser import GroqParser
+from app.services.inventory import deduct_stock
 
 CENT = Decimal("0.01")
 
@@ -168,6 +169,11 @@ def process_credit_message(db: Session, conversation_id: str, text: str, parser:
             product_name = pending["product_name"].strip()
             quantity = Decimal(pending["quantity"])
             unit_price = Decimal(pending["unit_price"]).quantize(CENT)
+        if items:
+            for item in items:
+                deduct_stock(db, item["product_name"].strip(), Decimal(str(item["quantity"])))
+        else:
+            deduct_stock(db, product_name, quantity)
         credit = CreditTransaction(
             customer_id=customer.id,
             product_name=product_name,

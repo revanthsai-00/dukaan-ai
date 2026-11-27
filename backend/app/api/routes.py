@@ -4,11 +4,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from app.db.session import get_db
+from app.models.inventory import InventoryItem
 from app.models.sale import Sale
 from app.models.credit import CreditRepayment, CreditTransaction, CreditTransactionItem, Customer
-from app.schemas.sale import CreditConversationInput, CreditConversationOut, CreditOut, CustomerBalanceOut, CustomerKhataOut, DataQueryInput, DataQueryOut, RepaymentOut, SaleCreate, SaleOut
+from app.schemas.sale import CreditConversationInput, CreditConversationOut, CreditOut, CustomerBalanceOut, CustomerKhataOut, DataQueryInput, DataQueryOut, InventoryItemOut, InventoryReceiptInput, RepaymentOut, SaleCreate, SaleOut
 from app.services.groq_parser import GroqParser
 from app.services.credit_conversation import answer_data_question, customer_balances, customer_history, get_credit_conversation, process_credit_message
+from app.services.inventory import InventoryError, deduct_stock, receive_stock
 
 router = APIRouter(prefix="/api")
 parser = GroqParser()
@@ -31,6 +33,34 @@ def summary(db: Session = Depends(get_db)):
     ).one()
     return {"today_sales": str(amount), "transactions": count, "currency": "INR"}
 
+@router.get("/inventory", response_model=list[InventoryItemOut])
+def list_inventory(db: Session = Depends(get_db)):
+    return db.scalars(
+        select(InventoryItem).order_by(InventoryItem.normalized_name)
+    ).all()
+
+
+@router.post("/inventory/receive", response_model=InventoryItemOut)
+def receive_inventory(payload: InventoryReceiptInput, db: Session = Depends(get_db)):
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Describe the received product and quantity.")
+    try:
+        parsed = parser.parse_inventory_receipt(text)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if parsed.intent != "stock_received":
+        raise HTTPException(status_code=422, detail=parsed.reply or "Describe goods received into the shop.")
+    if not parsed.product_name or parsed.quantity is None:
+        raise HTTPException(status_code=422, detail=parsed.reply or "Include the product name and quantity received.")
+    if parsed.quantity <= 0 or parsed.quantity > Decimal("999999999"):
+        raise HTTPException(status_code=422, detail="Received quantity must be greater than zero and within the supported range.")
+    try:
+        return receive_stock(db, parsed.product_name, parsed.quantity)
+    except InventoryError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
 @router.post("/sales/voice", response_model=SaleOut)
 def create_sale_from_text(payload: dict, db: Session = Depends(get_db)):
     text = str(payload.get("text", "")).strip()
@@ -47,23 +77,33 @@ def create_sale_from_text(payload: dict, db: Session = Depends(get_db)):
     if parsed.quantity <= 0 or parsed.unit_price < 0:
         raise HTTPException(status_code=422, detail="Quantity must be positive and price cannot be negative.")
     total = (parsed.quantity * parsed.unit_price).quantize(Decimal("0.01"))
-    sale = Sale(
-        product_name=parsed.product_name.strip(), quantity=parsed.quantity,
-        unit_price=parsed.unit_price, total_amount=total, source_text=text,
-    )
-    db.add(sale)
-    db.commit()
-    db.refresh(sale)
-    return sale
+    try:
+        deduct_stock(db, parsed.product_name.strip(), parsed.quantity)
+        sale = Sale(
+            product_name=parsed.product_name.strip(), quantity=parsed.quantity,
+            unit_price=parsed.unit_price, total_amount=total, source_text=text,
+        )
+        db.add(sale)
+        db.commit()
+        db.refresh(sale)
+        return sale
+    except InventoryError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 @router.post("/sales/manual", response_model=SaleOut)
 def create_sale(payload: SaleCreate, db: Session = Depends(get_db)):
     total = (payload.quantity * payload.unit_price).quantize(Decimal("0.01"))
-    sale = Sale(**payload.model_dump(), total_amount=total)
-    db.add(sale)
-    db.commit()
-    db.refresh(sale)
-    return sale
+    try:
+        deduct_stock(db, payload.product_name, payload.quantity)
+        sale = Sale(**payload.model_dump(), total_amount=total)
+        db.add(sale)
+        db.commit()
+        db.refresh(sale)
+        return sale
+    except InventoryError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/khata/conversation", response_model=CreditConversationOut)
@@ -73,6 +113,9 @@ def credit_conversation(payload: CreditConversationInput, db: Session = Depends(
         raise HTTPException(status_code=422, detail="Enter a message for the credit conversation.")
     try:
         return process_credit_message(db, payload.conversation_id, text, parser)
+    except InventoryError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         db.rollback()
         raise HTTPException(status_code=502, detail=str(exc)) from exc

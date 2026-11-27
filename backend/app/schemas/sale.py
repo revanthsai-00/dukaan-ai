@@ -26,6 +26,25 @@ class ParseResult(BaseModel):
     reply: str
 
 
+class InventoryReceiptParseResult(BaseModel):
+    intent: str
+    product_name: str | None = None
+    quantity: Decimal | None = None
+    reply: str = ""
+
+
+class InventoryReceiptInput(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class InventoryItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    product_name: str
+    quantity_on_hand: Decimal
+    updated_at: datetime
+
+
 class CreditParseResult(BaseModel):
     intent: str
     customer_name: str | None = None

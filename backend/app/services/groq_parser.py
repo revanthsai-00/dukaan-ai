@@ -2,7 +2,7 @@ import json
 from decimal import Decimal, InvalidOperation
 from groq import Groq
 from app.core.config import settings
-from app.schemas.sale import CreditParseResult, DataQueryParseResult, ParseResult
+from app.schemas.sale import CreditParseResult, DataQueryParseResult, InventoryReceiptParseResult, ParseResult
 
 SYSTEM_PROMPT = """You are Dukaan AI, an assistant for Indian small shop owners. Understand Telugu, English and mixed Telugu-English (Tanglish) shop commands. Extract only facts explicitly stated. For a sale, identify product_name, quantity and unit_price. If the user gives a total price but not a unit price, calculate unit_price only when quantity is explicit and division is exact; otherwise ask a clarification. Never invent missing values. Supported intents: sale, question, unknown. Return JSON only with keys intent, product_name, quantity, unit_price, reply. quantity and unit_price must be numbers or null. For incomplete sale commands, use intent sale, missing fields null, and ask a concise clarification in reply. Do not claim a transaction has been saved."""
 
@@ -29,6 +29,32 @@ class GroqParser:
             return ParseResult(**data)
         except (ValueError, InvalidOperation) as exc:
             raise RuntimeError("Groq returned an invalid transaction. Please try rephrasing.") from exc
+
+    def parse_inventory_receipt(self, text: str) -> InventoryReceiptParseResult:
+        if not self.client:
+            raise RuntimeError("GROQ_API_KEY is not set. Add it to your environment to use voice inventory entry.")
+        system_prompt = """You are Dukaan AI, helping Indian small shop owners record newly received stock.
+Understand English, Telugu, and mixed Telugu-English (Tanglish). Extract only facts explicitly stated.
+Supported intents: stock_received and unknown. Return JSON only with keys intent, product_name, quantity, reply.
+For stock_received, identify the product name and the number of units received. Do not invent missing fields.
+Do not extract prices or sales. If the message describes selling goods rather than receiving stock, use unknown.
+If product or quantity is missing, use stock_received with the missing field null and ask a short clarification.
+Examples: "Received 1000 rice bags" -> stock_received, rice bags, 1000.
+"Got 50 milk packets delivered" -> stock_received, milk packets, 50."""
+        response = self.client.chat.completions.create(
+            model=settings.groq_model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": text},
+            ],
+            temperature=0,
+            max_completion_tokens=250,
+            response_format={"type": "json_object"},
+        )
+        try:
+            return InventoryReceiptParseResult(**json.loads(response.choices[0].message.content or "{}"))
+        except (ValueError, InvalidOperation) as exc:
+            raise RuntimeError("Groq returned an invalid stock update. Please try rephrasing.") from exc
 
     def parse_credit(self, text: str, pending: dict | None) -> CreditParseResult:
         if not self.client:
