@@ -1,5 +1,8 @@
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from app.core.config import settings
 from app.db.session import Base, engine
 from app.models import CreditConversation, CreditRepayment, CreditTransaction, CreditTransactionItem, Customer, Sale  # noqa: F401 - register model metadata
@@ -15,3 +18,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(router)
+
+static_dir = Path(__file__).parent / "static"
+index_file = static_dir / "index.html"
+assets_dir = static_dir / "assets"
+
+if assets_dir.is_dir():
+    from fastapi.staticfiles import StaticFiles
+
+    app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+
+@app.get("/", include_in_schema=False)
+def dashboard():
+    if index_file.is_file():
+        return FileResponse(index_file)
+    return {"service": "dukaan-ai-api", "docs": "/docs"}

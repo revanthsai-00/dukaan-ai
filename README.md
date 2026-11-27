@@ -80,13 +80,13 @@ Make the GitHub repository public in its GitHub repository settings if the deplo
 
 ### Railway
 
-Railway maps Compose services to separate Railway services rather than running the Compose file directly. To deploy this project there:
+Railway can build this repository using the root `Dockerfile`, which builds the frontend and serves it from the FastAPI application. To deploy this single-service app:
 
 1. Push the repository to GitHub and create an empty Railway project.
 2. Add a Railway PostgreSQL database.
-3. Add a backend service named `backend` from the GitHub repository. Set its root directory to `/backend`; Railway will use `backend/Dockerfile`. Add `DATABASE_URL` as `postgresql+psycopg://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}@${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}`. Add `GROQ_API_KEY` only if you want AI features.
-4. Add a frontend service from the same repository. Set its root directory to `/frontend`; Railway will use `frontend/Dockerfile`. Set `BACKEND_URL` to `http://backend.railway.internal:8000` and `NGINX_ENVSUBST_FILTER` to `^BACKEND_URL$`.
-5. Generate a public domain for the frontend service and set its target port to `80`. Keep the backend private; it listens on port `8000`.
-6. Connect the backend service to the PostgreSQL service using Railway's variable references and attach persistent storage to the database.
+3. Add one service from this GitHub repository. Leave the root directory as `/` so Railway detects the root `Dockerfile` and uses Docker to build the complete app instead of analyzing the repository with Railpack.
+4. Add `DATABASE_URL` using Railway's PostgreSQL connection details in this format: `postgresql+psycopg://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}@${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}`. Add `GROQ_API_KEY` only if you want AI features.
+5. In the service's networking settings, generate a public domain and set the service's target port to `8000`. The container uses Railway's `PORT` variable when provided.
+6. Attach persistent storage to PostgreSQL.
 
 The GitHub repository is currently public. Railway deployment itself still requires connecting the repository and setting service variables in your Railway account.
