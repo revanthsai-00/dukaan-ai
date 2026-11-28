@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowUpRight, AudioLines, IndianRupee, Mic, Package, RefreshCw, Send, Store } from 'lucide-react'
 import { addSaleFromText, getSales, getSummary, type Sale, type Summary } from './lib/api'
+import { notifyInventoryUpdated } from './lib/inventoryEvents'
 import { StatCard } from './components/StatCard'
 import { InventorySection } from './components/InventorySection'
 import { KhataSection } from './components/KhataSection'
@@ -28,6 +29,7 @@ export default function App() {
     setBusy(true); setError(''); setMessage('')
     try {
       const sale = await addSaleFromText(command.trim())
+      notifyInventoryUpdated()
       setMessage(`Recorded ${sale.quantity} × ${sale.product_name} · ${money(sale.total_amount)}`)
       setCommand('')
       await refresh()

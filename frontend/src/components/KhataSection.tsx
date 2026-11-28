@@ -14,6 +14,7 @@ import {
   type Repayment,
 } from '../lib/api'
 import { getOrCreateConversationId, pendingCreditLabel } from '../lib/khataConversation.js'
+import { notifyInventoryUpdated } from '../lib/inventoryEvents'
 import './khata.css'
 
 const money = (value: string | number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(value || 0))
@@ -59,6 +60,7 @@ export function KhataSection() {
       setStatus(result.status)
       setReply(result.reply)
       setLines(current => [...current, { role: 'dukaan', text: result.reply }])
+      if (result.status === 'confirmed') notifyInventoryUpdated()
       if (result.status === 'confirmed' || result.status === 'cancelled') await refresh()
       else if (result.status === 'awaiting_confirmation') await refreshLists()
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not update Khata.') }

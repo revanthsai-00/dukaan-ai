@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, PackagePlus, RefreshCw, Send } from 'lucide-react'
 import { getInventory, receiveInventory, type InventoryItem } from '../lib/api'
+import { INVENTORY_UPDATED_EVENT, notifyInventoryUpdated } from '../lib/inventoryEvents'
 import './inventory.css'
 
 const quantity = (value: string | number) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 }).format(Number(value || 0))
@@ -22,6 +23,14 @@ export function InventorySection() {
     refresh().catch((reason: Error) => setError(reason.message))
   }, [refresh])
 
+  useEffect(() => {
+    const handleInventoryUpdated = () => {
+      refresh().catch((reason: Error) => setError(reason.message))
+    }
+    window.addEventListener(INVENTORY_UPDATED_EVENT, handleInventoryUpdated)
+    return () => window.removeEventListener(INVENTORY_UPDATED_EVENT, handleInventoryUpdated)
+  }, [refresh])
+
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     if (!text.trim() || busy) return
@@ -32,6 +41,7 @@ export function InventorySection() {
       const receipt = await receiveInventory(text.trim())
       setMessage(`Stock updated: ${receipt.items.map(item => `${quantity(item.quantity_on_hand)} ${item.product_name}`).join(', ')} on hand.`)
       setText('')
+      notifyInventoryUpdated()
       await refresh()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not update inventory.')
