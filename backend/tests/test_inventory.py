@@ -10,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.api.routes import router
 from app.db.session import Base, get_db
+from app.models.credit import CreditRepayment, CreditTransaction, Customer
 from app.models.inventory import InventoryItem
 from app.models.sale import Sale
 from app.schemas.sale import InventoryReceiptItem, InventoryReceiptParseResult, ParseResult
@@ -33,7 +34,12 @@ class FakeParser:
         )
 
     def parse(self, text, inventory_products=None):
-        sold_quantity = Decimal("18") if "18" in text else Decimal("3")
+        if "18" in text:
+            sold_quantity = Decimal("18")
+        elif "Sold 2" in text:
+            sold_quantity = Decimal("2")
+        else:
+            sold_quantity = Decimal("3")
         product_name = "rice bags"
         if "ధనియా" in text and inventory_products:
             product_name = next((name for name in inventory_products if name.casefold() == "dhania"), "ధనియా")
@@ -112,21 +118,72 @@ class InventoryTests(unittest.TestCase):
         with patch("app.api.routes.parser", FakeParser()):
             received = client.post("/api/inventory/receive", json={"text": "Received 10 rice bags"})
             received_multiple = client.post("/api/inventory/receive", json={"text": "Received rice bags and oil tins"})
-            sold = client.post("/api/sales/voice", json={"text": "Sold 3 rice bags at 20 rupees each"})
-            rejected = client.post("/api/sales/voice", json={"text": "Sold 18 rice bags at 20 rupees each"})
+            updated_threshold = client.patch(
+                f"/api/inventory/{received.json()['items'][0]['id']}/threshold",
+                json={"low_stock_threshold": "15"},
+            )
+            invalid_threshold = client.patch(
+                f"/api/inventory/{received.json()['items'][0]['id']}/threshold",
+                json={"low_stock_threshold": "-1"},
+            )
+            missing_item = client.patch(
+                "/api/inventory/999/threshold",
+                json={"low_stock_threshold": "15"},
+            )
+            sold = client.post("/api/sales/voice", json={"text": "Sold 3 rice bags at 20 rupees each", "payment_method": "cash"})
+            sold_upi = client.post("/api/sales/voice", json={"text": "Sold 2 rice bags at 20 rupees each", "payment_method": "upi"})
+            rejected = client.post("/api/sales/voice", json={"text": "Sold 18 rice bags at 20 rupees each", "payment_method": "cash"})
+            missing_payment_method = client.post("/api/sales/voice", json={"text": "Sold 1 rice bag at 20 rupees"})
 
         self.assertEqual(received.status_code, 200)
         self.assertEqual(received.json()["items"][0]["quantity_on_hand"], "10.000")
+        self.assertEqual(received.json()["items"][0]["low_stock_threshold"], "50.000")
         self.assertEqual(received_multiple.status_code, 200)
         self.assertEqual(len(received_multiple.json()["items"]), 2)
+        self.assertEqual(updated_threshold.status_code, 200)
+        self.assertEqual(updated_threshold.json()["low_stock_threshold"], "15.000")
+        self.assertEqual(invalid_threshold.status_code, 422)
+        self.assertEqual(missing_item.status_code, 404)
         self.assertEqual(sold.status_code, 200)
+        self.assertEqual(sold_upi.status_code, 200)
+        self.assertEqual(sold.json()["payment_method"], "cash")
+        self.assertEqual(sold_upi.json()["payment_method"], "upi")
         self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(missing_payment_method.status_code, 422)
+
+        with self.Session() as db:
+            customer = Customer(name="Ramesh", normalized_name="ramesh")
+            db.add(customer)
+            db.flush()
+            db.add(CreditTransaction(
+                customer_id=customer.id,
+                product_name="Rice Bags",
+                quantity=Decimal("1"),
+                unit_price=Decimal("70"),
+                amount=Decimal("70"),
+                source_text="Ramesh credit",
+            ))
+            db.add(CreditRepayment(
+                customer_id=customer.id,
+                amount=Decimal("25"),
+                source_text="Ramesh repayment",
+            ))
+            db.commit()
+        daily = client.get("/api/daily-summary")
+        self.assertEqual(daily.status_code, 200)
+        self.assertEqual(daily.json()["transactions"], 2)
+        self.assertEqual(daily.json()["cash_sales"], "60.00")
+        self.assertEqual(daily.json()["upi_sales"], "40.00")
+        self.assertEqual(daily.json()["sales_total"], "100.00")
+        self.assertEqual(daily.json()["credits_given"], "70.00")
+        self.assertEqual(daily.json()["repayments_received"], "25.00")
 
         with self.Session() as db:
             sales = db.scalars(select(Sale)).all()
             rice = db.scalar(select(InventoryItem).where(InventoryItem.normalized_name == "rice bags"))
-            self.assertEqual(rice.quantity_on_hand, Decimal("17.000"))
-            self.assertEqual(len(sales), 1)
+            self.assertEqual(rice.quantity_on_hand, Decimal("15.000"))
+            self.assertEqual(rice.low_stock_threshold, Decimal("15.000"))
+            self.assertEqual(len(sales), 2)
 
     def test_voice_sale_uses_catalog_name_for_telugu_product_transliteration(self):
         self.db.close()
@@ -155,7 +212,7 @@ class InventoryTests(unittest.TestCase):
         with patch("app.api.routes.parser", FakeParser()):
             response = client.post(
                 "/api/sales/voice",
-                json={"text": "ధనియా 2 కిలోలు 20 రూపాయలకు అమ్మాను"},
+                json={"text": "ధనియా 2 కిలోలు 20 రూపాయలకు అమ్మాను", "payment_method": "cash"},
             )
 
         self.assertEqual(response.status_code, 200)

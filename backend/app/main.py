@@ -3,13 +3,34 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from sqlalchemy import text
 from app.core.config import settings
 from app.db.session import Base, engine
-from app.models import CreditConversation, CreditRepayment, CreditTransaction, CreditTransactionItem, Customer, Sale  # noqa: F401 - register model metadata
+from app.models import CreditConversation, CreditRepayment, CreditTransaction, CreditTransactionItem, Customer, Expense, Sale, Supplier, SupplierPayment, SupplierPurchase, SupplierPurchaseItem  # noqa: F401 - register model metadata
 from app.models.inventory import InventoryItem  # noqa: F401 - register model metadata
 from app.api.routes import router
 
 Base.metadata.create_all(bind=engine)  # MVP only; replace with Alembic migrations before production.
+if engine.dialect.name == "postgresql":
+    with engine.begin() as connection:
+        connection.execute(text(
+            "ALTER TABLE inventory_items "
+            "ADD COLUMN IF NOT EXISTS low_stock_threshold NUMERIC(12, 3) NOT NULL DEFAULT 50"
+        ))
+        connection.execute(text(
+            "ALTER TABLE sales ADD COLUMN IF NOT EXISTS payment_method VARCHAR(16)"
+        ))
+        connection.execute(text(
+            "ALTER TABLE credit_transactions ADD COLUMN IF NOT EXISTS due_date DATE"
+        ))
+        connection.execute(text(
+            "ALTER TABLE customers ADD COLUMN IF NOT EXISTS last_reminded_at TIMESTAMPTZ"
+        ))
+        connection.execute(text(
+            "UPDATE credit_transactions "
+            "SET due_date = (created_at AT TIME ZONE 'Asia/Kolkata')::date + 30 "
+            "WHERE due_date IS NULL"
+        ))
 app = FastAPI(title="Dukaan AI API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,

@@ -16,6 +16,13 @@
 .khata-actions button:disabled{opacity:.45;cursor:not-allowed}
 .khata-actions .khata-secondary{background:#f1f5ed;border:1px solid #e2eadc;color:#46613f}
 .khata-ledgers{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:19px}
+.khata-due-section{grid-column:1/-1}
+.khata-reminder-note{margin:0 0 7px;color:#879388;font-size:9px;line-height:1.5}
+.khata-due-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #eff1ed;padding:9px 0}
+.khata-due-details{display:flex;flex-direction:column;gap:3px}
+.khata-due-details b{font-size:11px;color:#34483a}
+.khata-due-details span{font-size:10px;color:#9a5c2b}
+.khata-due-details small{font-size:9px;color:#929d93}
 .khata-subheading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}
 .khata-subheading b{font:700 12px Manrope;color:#33473a}
 .khata-subheading span{font-size:9px;color:#9aa49b}

@@ -12,5 +12,6 @@ class Sale(Base):
     quantity: Mapped[Decimal] = mapped_column(Numeric(12, 3))
     unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), index=True)
+    payment_method: Mapped[str | None] = mapped_column(String(16), nullable=True)
     source_text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)

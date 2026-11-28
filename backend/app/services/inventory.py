@@ -22,7 +22,12 @@ def normalize_product_name(product_name: str) -> str:
     return " ".join(product_name.casefold().split())
 
 
-def receive_stock_batch(db: Session, entries: list[tuple[str, Decimal]]) -> list[InventoryItem]:
+def receive_stock_batch(
+    db: Session,
+    entries: list[tuple[str, Decimal]],
+    *,
+    commit: bool = True,
+) -> list[InventoryItem]:
     totals: dict[str, tuple[str, Decimal]] = {}
     for product_name, quantity in entries:
         normalized_name = normalize_product_name(product_name)
@@ -50,9 +55,12 @@ def receive_stock_batch(db: Session, entries: list[tuple[str, Decimal]]) -> list
             item.quantity_on_hand += quantity
             item.product_name = product_name
         items.append(item)
-    db.commit()
-    for item in items:
-        db.refresh(item)
+    if commit:
+        db.commit()
+        for item in items:
+            db.refresh(item)
+    else:
+        db.flush()
     return items
 
 

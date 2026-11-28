@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowUpRight, AudioLines, IndianRupee, Mic, Package, RefreshCw, Send, Store } from 'lucide-react'
 import { addSaleFromText, getSales, getSummary, type Sale, type Summary } from './lib/api'
-import { notifyInventoryUpdated } from './lib/inventoryEvents'
+import { notifyDailySummaryUpdated, notifyInventoryUpdated } from './lib/inventoryEvents'
 import { StatCard } from './components/StatCard'
+import { DailySummarySection } from './components/DailySummarySection'
 import { InventorySection } from './components/InventorySection'
 import { KhataSection } from './components/KhataSection'
+import { SupplierSection } from './components/SupplierSection'
+import { ExpenseSection } from './components/ExpenseSection'
 import './styles.css'
 
 const money = (value: string | number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(value || 0))
@@ -13,6 +16,7 @@ export default function App() {
   const [summary, setSummary] = useState<Summary>({ today_sales: '0', transactions: 0, currency: 'INR' })
   const [sales, setSales] = useState<Sale[]>([])
   const [command, setCommand] = useState('')
+  const [paymentMethod, setPaymentMethod] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -28,10 +32,12 @@ export default function App() {
     if (!command.trim() || busy) return
     setBusy(true); setError(''); setMessage('')
     try {
-      const sale = await addSaleFromText(command.trim())
+      const sale = await addSaleFromText(command.trim(), paymentMethod)
       notifyInventoryUpdated()
+      notifyDailySummaryUpdated()
       setMessage(`Recorded ${sale.quantity} × ${sale.product_name} · ${money(sale.total_amount)}`)
       setCommand('')
+      setPaymentMethod('')
       await refresh()
     } catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong.') }
     finally { setBusy(false) }
@@ -48,7 +54,10 @@ export default function App() {
       <StatCard label="TRANSACTIONS" value={String(summary.transactions)} helper="Sales entries today"/>
       <StatCard label="AVERAGE SALE" value={money(summary.transactions ? Number(summary.today_sales) / summary.transactions : 0)} helper="Per transaction"/>
     </section>
+    <DailySummarySection />
     <InventorySection />
+    <SupplierSection />
+    <ExpenseSection />
     <section className="workspace-grid">
       <div className="main-column">
         <section className="voice-card">
@@ -56,7 +65,16 @@ export default function App() {
           <form onSubmit={submit}>
             <label className="sr-only" htmlFor="command">Describe a sale</label>
             <textarea id="command" value={command} onChange={e => setCommand(e.target.value)} placeholder={'Try: “I sold 10 milk packets at 30 rupees each”\nOr dictate in Telugu using Wispr Flow…'} rows={3}/>
-            <div className="composer-footer"><span><Mic size={14}/> Click the box, then use your Wispr Flow shortcut</span><button disabled={busy || !command.trim()} type="submit">{busy ? 'Saving…' : 'Record sale'} <Send size={15}/></button></div>
+            <label className="payment-method" htmlFor="payment-method">Payment received
+              <select id="payment-method" required value={paymentMethod} onChange={event => setPaymentMethod(event.target.value)}>
+                <option value="" disabled>Choose payment method</option>
+                <option value="cash">Cash</option>
+                <option value="upi">UPI</option>
+                <option value="card">Card</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
+            <div className="composer-footer"><span><Mic size={14}/> Click the box, then use your Wispr Flow shortcut</span><button disabled={busy || !command.trim() || !paymentMethod} type="submit">{busy ? 'Saving…' : 'Record sale'} <Send size={15}/></button></div>
           </form>
           {message && <div className="notice success">✓ {message}</div>}{error && <div className="notice error">{error}</div>}
           <div className="examples"><span>TRY SAYING</span><button type="button" onClick={() => setCommand('Sold 10 milk packets at 30 rupees each')}>“Sold 10 milk packets at ₹30 each”</button><button type="button" onClick={() => setCommand('I sold 5 rice bags at 60 rupees each')}>“Sold 5 rice bags at ₹60 each”</button></div>

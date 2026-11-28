@@ -4,30 +4,36 @@ import {
   getCreditConversation,
   getCreditTransactions,
   getCustomerBalances,
+  getCustomerDueReminders,
   getCustomerKhata,
   getRepayments,
+  markCustomerReminded,
   sendCreditMessage,
   type Credit,
   type CreditPending,
   type CustomerBalance,
+  type CustomerDueReminder,
   type CustomerKhata,
   type Repayment,
 } from '../lib/api'
 import { getOrCreateConversationId, pendingCreditLabel } from '../lib/khataConversation.js'
-import { notifyInventoryUpdated } from '../lib/inventoryEvents'
+import { notifyDailySummaryUpdated, notifyInventoryUpdated } from '../lib/inventoryEvents'
 import './khata.css'
 
 const money = (value: string | number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(value || 0))
+const formatDate = (value: string) => new Date(`${value}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
 type ChatLine = { role: 'you' | 'dukaan'; text: string }
 
 export function KhataSection() {
   const [conversationId] = useState(() => getOrCreateConversationId(window.localStorage))
   const [balances, setBalances] = useState<CustomerBalance[]>([])
+  const [dueReminders, setDueReminders] = useState<CustomerDueReminder[]>([])
   const [credits, setCredits] = useState<Credit[]>([])
   const [repayments, setRepayments] = useState<Repayment[]>([])
   const [pending, setPending] = useState<CreditPending | null>(null)
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerKhata | null>(null)
   const [loadingCustomer, setLoadingCustomer] = useState<number | null>(null)
+  const [markingCustomer, setMarkingCustomer] = useState<number | null>(null)
   const [status, setStatus] = useState('idle')
   const [reply, setReply] = useState('Record credit or repayment in Telugu, English, or Roman Telugu. I’ll ask for anything missing, then ask you to confirm.')
   const [lines, setLines] = useState<ChatLine[]>([])
@@ -36,10 +42,11 @@ export function KhataSection() {
   const [error, setError] = useState('')
 
   const refresh = useCallback(async () => {
-    const [nextBalances, nextCredits, nextRepayments, conversation] = await Promise.all([
-      getCustomerBalances(), getCreditTransactions(), getRepayments(), getCreditConversation(conversationId),
+    const [nextBalances, nextDueReminders, nextCredits, nextRepayments, conversation] = await Promise.all([
+      getCustomerBalances(), getCustomerDueReminders(), getCreditTransactions(), getRepayments(), getCreditConversation(conversationId),
     ])
     setBalances(nextBalances)
+    setDueReminders(nextDueReminders)
     setCredits(nextCredits)
     setRepayments(nextRepayments)
     setPending(conversation.pending)
@@ -60,7 +67,10 @@ export function KhataSection() {
       setStatus(result.status)
       setReply(result.reply)
       setLines(current => [...current, { role: 'dukaan', text: result.reply }])
-      if (result.status === 'confirmed') notifyInventoryUpdated()
+      if (result.status === 'confirmed') {
+        notifyDailySummaryUpdated()
+        if (result.credit) notifyInventoryUpdated()
+      }
       if (result.status === 'confirmed' || result.status === 'cancelled') await refresh()
       else if (result.status === 'awaiting_confirmation') await refreshLists()
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not update Khata.') }
@@ -68,8 +78,18 @@ export function KhataSection() {
   }
 
   async function refreshLists() {
-    const [nextBalances, nextCredits, nextRepayments] = await Promise.all([getCustomerBalances(), getCreditTransactions(), getRepayments()])
-    setBalances(nextBalances); setCredits(nextCredits); setRepayments(nextRepayments)
+    const [nextBalances, nextDueReminders, nextCredits, nextRepayments] = await Promise.all([getCustomerBalances(), getCustomerDueReminders(), getCreditTransactions(), getRepayments()])
+    setBalances(nextBalances); setDueReminders(nextDueReminders); setCredits(nextCredits); setRepayments(nextRepayments)
+  }
+
+  async function markFollowedUp(customerId: number) {
+    setMarkingCustomer(customerId)
+    setError('')
+    try {
+      await markCustomerReminded(customerId)
+      setDueReminders(await getCustomerDueReminders())
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not mark customer followed up.') }
+    finally { setMarkingCustomer(null) }
   }
 
   async function openCustomer(customerId: number) {
@@ -101,6 +121,14 @@ export function KhataSection() {
       </div>
     </form>
     <div className="khata-ledgers">
+      <section className="khata-due-section">
+        <div className="khata-subheading"><b>Due &amp; overdue follow-ups</b><span>Next 7 days</span></div>
+        <p className="khata-reminder-note">Owner-only reminders. No message is sent to customers. New credit is due in 30 days by default.</p>
+        {dueReminders.length === 0 ? <p className="khata-empty">No outstanding credit is due within the next 7 days.</p> : dueReminders.map(customer => <article className="khata-due-row" key={customer.customer_id}>
+          <div className="khata-due-details"><b>{customer.customer_name}</b><span>{Number(customer.overdue_amount) > 0 && `Overdue ${money(customer.overdue_amount)} · `}{Number(customer.due_soon_amount) > 0 && `Due soon ${money(customer.due_soon_amount)} · `}due {formatDate(customer.next_due_date)}</span><small>Total outstanding {money(customer.balance_outstanding)}{customer.last_reminded_at ? ` · Followed up ${new Date(customer.last_reminded_at).toLocaleDateString('en-IN')}` : ''}</small></div>
+          <button type="button" className="history-close" disabled={markingCustomer === customer.customer_id} onClick={() => void markFollowedUp(customer.customer_id)}>{markingCustomer === customer.customer_id ? 'Saving…' : 'Mark followed up'}</button>
+        </article>)}
+      </section>
       <section><div className="khata-subheading"><b>Outstanding balances</b><span>{balances.length} customers</span></div>
         {balances.length === 0 ? <p className="khata-empty">No customer credit recorded.</p> : balances.map(customer => <button className="balance-row customer-button" type="button" onClick={() => void openCustomer(customer.customer_id)} key={customer.customer_id}><span>{customer.customer_name}<small>{customer.transactions} credit {customer.transactions === 1 ? 'entry' : 'entries'} · View history</small></span><strong>{loadingCustomer === customer.customer_id ? 'Loading…' : money(customer.outstanding)}</strong></button>)}
       </section>

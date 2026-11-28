@@ -10,6 +10,7 @@ Voice-first bookkeeping for small shops. The React dashboard, FastAPI backend, a
 - New products are created when stock is first received. Sales use the tracked inventory catalog to match clear Telugu/English product-name variants to the stored name; untracked products or quantities above available stock are rejected.
 - Customer Khata/credit conversations that ask for missing details and require confirmation before saving.
 - Customer balances, credit and repayment history, and read-only questions about shop data.
+- In-app Khata follow-up reminders for unpaid credit due within seven days; new credit defaults to a 30-day due date, and reminders never contact customers automatically.
 - Persistent sales, credit, repayments, and in-progress Khata conversations in PostgreSQL.
 - Optional Wispr Flow desktop dictation; the app receives typed text and does not connect to a Wispr API.
 - OpenAPI documentation and health endpoint for operating the backend.
@@ -59,15 +60,26 @@ Open http://localhost:5173. Vite proxies `/api` requests to the local FastAPI se
 
 ## API endpoints
 
-- `GET /api/health`, `GET /api/summary`, `GET /api/sales`
-- `GET /api/inventory` — current product quantities
+- `GET /api/health`, `GET /api/summary`, `GET /api/daily-summary`, `GET /api/expenses`, `GET /api/sales`
+- `GET /api/inventory` — current product quantities and per-product low-stock thresholds
+- `PATCH /api/inventory/{item_id}/threshold` body: `{"low_stock_threshold":25}` — update a product's alert level
 - `POST /api/inventory/receive` body: `{"text":"Received 100 rice bags and 50 oil tins"}` — add one or more received products
-- `POST /api/sales/voice` — parse and record a sale from text
-- `POST /api/sales/manual` — record a sale with explicit fields
+- `GET /api/suppliers`, `GET /api/suppliers/{supplier_id}/ledger` — supplier balances and purchase/payment history
+- `POST /api/suppliers/purchases` — record supplier, item quantities/unit costs, and amount paid; inventory updates in the same transaction
+- `POST /api/suppliers/{supplier_id}/payments` — record a later payment against the supplier balance
+- `POST /api/expenses` — record a dated shop expense by category
+- `POST /api/sales/voice` body includes `text` and `payment_method` (`cash`, `upi`, `card`, or `other`) — parse and record a sale
+- `POST /api/sales/manual` — record a sale with explicit fields, including its payment method
 - `POST /api/khata/conversation` and `GET /api/khata/conversation/{conversation_id}`
 - `GET /api/khata/customers` and `GET /api/khata/customers/{customer_id}`
+- `GET /api/khata/due` — outstanding credit due within seven days, with repayments allocated oldest-credit-first
+- `POST /api/khata/customers/{customer_id}/reminded` — record that the shop owner followed up
 - `POST /api/khata/query` — answer supported read-only shop-data questions
 - `GET /api/khata/credits` and `GET /api/khata/repayments`
+
+The daily summary uses the `Asia/Kolkata` business day. Historical sales without a recorded payment method remain unclassified; they are not assumed to be cash. Profit is estimated using weighted-average recorded supplier costs; it is withheld when a product sold that day has no recorded purchase cost.
+
+Khata due reminders are owner-facing dashboard prompts only. Marking a customer as followed up records the time in the ledger but does not send an SMS, email, or other message.
 
 ## Tests
 

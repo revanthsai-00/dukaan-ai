@@ -1,14 +1,17 @@
 import unittest
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
+from app.api.routes import mark_customer_reminded
 from app.db.session import Base
 from app.models.credit import CreditConversation, CreditRepayment, CreditTransaction, CreditTransactionItem, Customer
 from app.models.inventory import InventoryItem
-from app.schemas.sale import CreditItem, CreditParseResult
-from app.services.credit_conversation import customer_balances, customer_history, process_credit_message
+from app.schemas.sale import CreditItem, CreditParseResult, CustomerDueReminderOut, CustomerReminderMarkedOut
+from app.services.credit_conversation import customer_balances, customer_due_reminders, customer_history, process_credit_message
 from app.services.inventory import InsufficientStock
 
 
@@ -59,6 +62,10 @@ class CreditConversationTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].amount, Decimal("500.00"))
         self.assertEqual(rows[0].unit_price, Decimal("100.00"))
+        self.assertEqual(
+            rows[0].due_date,
+            datetime.now(ZoneInfo("Asia/Kolkata")).date() + timedelta(days=30),
+        )
         self.assertEqual(customer_balances(self.db)[0]["outstanding"], Decimal("500.00"))
         rice_stock = self.db.scalar(select(InventoryItem).where(InventoryItem.normalized_name == "rice bags"))
         self.assertEqual(rice_stock.quantity_on_hand, Decimal("995.000"))
@@ -223,6 +230,80 @@ class CreditConversationTests(unittest.TestCase):
         self.assertEqual([entry["entry_type"] for entry in history["entries"]], ["credit", "repayment"])
         self.assertEqual([entry["running_balance"] for entry in history["entries"]], [Decimal("500.00"), Decimal("300.00")])
         self.assertEqual(history["entries"][0]["product_name"], "rice")
+
+    def test_due_reminders_allocate_repayments_oldest_credit_first(self):
+        today = date(2025, 1, 15)
+        customer = Customer(name="Ramesh", normalized_name="ramesh")
+        self.db.add(customer)
+        self.db.flush()
+        self.db.add_all([
+            CreditTransaction(
+                customer_id=customer.id,
+                product_name="rice",
+                quantity=Decimal("1"),
+                unit_price=Decimal("100"),
+                amount=Decimal("100"),
+                due_date=today - timedelta(days=1),
+                source_text="old credit",
+                created_at=datetime(2025, 1, 1, tzinfo=timezone.utc),
+            ),
+            CreditTransaction(
+                customer_id=customer.id,
+                product_name="oil",
+                quantity=Decimal("2"),
+                unit_price=Decimal("100"),
+                amount=Decimal("200"),
+                due_date=today + timedelta(days=3),
+                source_text="recent credit",
+                created_at=datetime(2025, 1, 2, tzinfo=timezone.utc),
+            ),
+            CreditTransaction(
+                customer_id=customer.id,
+                product_name="sugar",
+                quantity=Decimal("3"),
+                unit_price=Decimal("100"),
+                amount=Decimal("300"),
+                due_date=today + timedelta(days=60),
+                source_text="later credit",
+                created_at=datetime(2025, 1, 3, tzinfo=timezone.utc),
+            ),
+        ])
+        self.db.flush()
+        self.db.add(CreditRepayment(
+            customer_id=customer.id,
+            amount=Decimal("50"),
+            source_text="partial repayment",
+            created_at=datetime(2025, 1, 4, tzinfo=timezone.utc),
+        ))
+        self.db.commit()
+
+        reminders = customer_due_reminders(self.db, today=today)
+
+        self.assertEqual(len(reminders), 1)
+        self.assertEqual(reminders[0]["overdue_amount"], Decimal("50.00"))
+        self.assertEqual(reminders[0]["due_soon_amount"], Decimal("200.00"))
+        self.assertEqual(reminders[0]["outstanding"], Decimal("250.00"))
+        self.assertEqual(reminders[0]["balance_outstanding"], Decimal("550.00"))
+        self.assertEqual(reminders[0]["next_due_date"], today - timedelta(days=1))
+        self.assertIsNone(reminders[0]["last_reminded_at"])
+        self.assertEqual(
+            CustomerDueReminderOut.model_validate(reminders[0]).customer_id,
+            customer.id,
+        )
+
+    def test_mark_customer_reminded_persists_follow_up_timestamp(self):
+        customer = Customer(name="Ramesh", normalized_name="ramesh")
+        self.db.add(customer)
+        self.db.commit()
+
+        result = mark_customer_reminded(customer.id, self.db)
+
+        self.assertEqual(result["customer_id"], customer.id)
+        self.assertIsNotNone(self.db.get(Customer, customer.id).last_reminded_at)
+        self.assertEqual(
+            CustomerReminderMarkedOut.model_validate(result).customer_id,
+            customer.id,
+        )
 
     def test_multiple_credit_items_save_under_one_confirmed_credit(self):
         parser = FakeGroqParser([

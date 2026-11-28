@@ -1,5 +1,7 @@
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -10,6 +12,7 @@ from app.services.groq_parser import GroqParser
 from app.services.inventory import deduct_stock
 
 CENT = Decimal("0.01")
+BUSINESS_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 
 def _decimal(value: object) -> Decimal | None:
@@ -180,6 +183,7 @@ def process_credit_message(db: Session, conversation_id: str, text: str, parser:
             quantity=quantity,
             unit_price=unit_price,
             amount=amount,
+            due_date=datetime.now(BUSINESS_TIMEZONE).date() + timedelta(days=30),
             source_text=pending.get("source_text", text),
         )
         db.add(credit)
@@ -203,6 +207,7 @@ def process_credit_message(db: Session, conversation_id: str, text: str, parser:
             "quantity": credit.quantity,
             "unit_price": credit.unit_price,
             "amount": credit.amount,
+            "due_date": credit.due_date,
             "source_text": credit.source_text,
             "created_at": credit.created_at,
             "items": items or None,
@@ -387,6 +392,87 @@ def customer_balances(db: Session) -> list[dict]:
     ]
 
 
+def customer_due_reminders(db: Session, today: date | None = None) -> list[dict]:
+    report_date = today or datetime.now(BUSINESS_TIMEZONE).date()
+    horizon = report_date + timedelta(days=7)
+    credits = db.scalars(
+        select(CreditTransaction).order_by(CreditTransaction.created_at, CreditTransaction.id)
+    ).all()
+    repayments = db.scalars(
+        select(CreditRepayment).order_by(CreditRepayment.created_at, CreditRepayment.id)
+    ).all()
+    events = [
+        (credit.created_at, 0, credit.id, credit)
+        for credit in credits
+    ] + [
+        (repayment.created_at, 1, repayment.id, repayment)
+        for repayment in repayments
+    ]
+    events.sort(key=lambda event: (event[0], event[1], event[2]))
+    outstanding_credits: list[dict] = []
+    for _, _, _, event in events:
+        if isinstance(event, CreditTransaction):
+            outstanding_credits.append({
+                "customer_id": event.customer_id,
+                "amount": Decimal(event.amount),
+                "remaining": Decimal(event.amount),
+                "due_date": event.due_date,
+            })
+            continue
+        repayment_left = Decimal(event.amount)
+        for credit in outstanding_credits:
+            if credit["customer_id"] != event.customer_id or credit["remaining"] <= 0:
+                continue
+            applied = min(credit["remaining"], repayment_left)
+            credit["remaining"] -= applied
+            repayment_left -= applied
+            if repayment_left == 0:
+                break
+
+    customer_ids = {credit["customer_id"] for credit in outstanding_credits}
+    if not customer_ids:
+        return []
+    customers = db.scalars(select(Customer).where(Customer.id.in_(customer_ids))).all()
+    customers_by_id = {customer.id: customer for customer in customers}
+    reminders: dict[int, dict] = {}
+    balance_by_customer: dict[int, Decimal] = {}
+    for credit in outstanding_credits:
+        balance_by_customer[credit["customer_id"]] = (
+            balance_by_customer.get(credit["customer_id"], Decimal("0")) + credit["remaining"]
+        )
+    for credit in outstanding_credits:
+        due_date = credit["due_date"]
+        remaining = credit["remaining"]
+        if remaining <= 0 or due_date is None or due_date > horizon:
+            continue
+        customer_id = credit["customer_id"]
+        customer = customers_by_id[customer_id]
+        reminder = reminders.setdefault(customer_id, {
+            "customer_id": customer.id,
+            "customer_name": customer.name,
+            "outstanding": Decimal("0"),
+            "balance_outstanding": balance_by_customer[customer_id],
+            "overdue_amount": Decimal("0"),
+            "due_soon_amount": Decimal("0"),
+            "next_due_date": due_date,
+            "last_reminded_at": customer.last_reminded_at,
+        })
+        reminder["outstanding"] += remaining
+        if due_date < report_date:
+            reminder["overdue_amount"] += remaining
+        else:
+            reminder["due_soon_amount"] += remaining
+        reminder["next_due_date"] = min(reminder["next_due_date"], due_date)
+    return sorted(
+        reminders.values(),
+        key=lambda reminder: (
+            0 if reminder["overdue_amount"] > 0 else 1,
+            reminder["next_due_date"],
+            reminder["customer_name"].casefold(),
+        ),
+    )
+
+
 def customer_outstanding(db: Session, customer_id: int) -> Decimal:
     credits = db.scalar(select(func.coalesce(func.sum(CreditTransaction.amount), 0)).where(CreditTransaction.customer_id == customer_id))
     repayments = db.scalar(select(func.coalesce(func.sum(CreditRepayment.amount), 0)).where(CreditRepayment.customer_id == customer_id))
@@ -417,6 +503,7 @@ def customer_history(db: Session, customer_id: int) -> dict | None:
             "quantity": Decimal(credit.quantity),
             "unit_price": Decimal(credit.unit_price),
             "items": items_by_credit[credit.id] or None,
+            "due_date": credit.due_date,
             "source_text": credit.source_text,
             "created_at": credit.created_at,
         }
