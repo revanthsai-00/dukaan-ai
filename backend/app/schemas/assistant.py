@@ -22,6 +22,7 @@ class AssistantCommandOut(BaseModel):
     intent: Literal[
         "sale",
         "stock_receipt",
+        "inventory_threshold",
         "khata",
         "supplier_purchase",
         "supplier_payment",
@@ -34,6 +35,7 @@ class AssistantCommandOut(BaseModel):
     quantity: Decimal | None = Field(default=None, gt=0, le=999999999)
     unit_price: Decimal | None = Field(default=None, ge=0, le=999999999)
     payment_method: Literal["cash", "upi", "card", "other"] | None = None
+    low_stock_threshold: Decimal | None = Field(default=None, ge=0, le=999999999)
     items: list[AssistantCommandItem] | None = Field(default=None, max_length=100)
     supplier_name: str | None = Field(default=None, max_length=160)
     amount: Decimal | None = Field(default=None, gt=0, le=999999999)

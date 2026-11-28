@@ -3,6 +3,7 @@ import { AudioLines, Check, Plus, Send, X } from 'lucide-react'
 import {
   addExpense,
   addManualSale,
+  getInventory,
   getSuppliers,
   getCreditConversation,
   parseAssistantCommand,
@@ -11,6 +12,7 @@ import {
   receiveSupplierPurchase,
   recordSupplierPayment,
   sendCreditMessage,
+  updateInventoryThreshold,
   type AssistantCommand,
   type AssistantIntent,
   type CreditConversation,
@@ -26,11 +28,12 @@ import {
 } from '../lib/inventoryEvents'
 import './universal-command.css'
 
-type ReviewDraft = Omit<AssistantCommand, 'quantity' | 'unit_price' | 'amount' | 'amount_paid' | 'items'> & {
+type ReviewDraft = Omit<AssistantCommand, 'quantity' | 'unit_price' | 'amount' | 'amount_paid' | 'low_stock_threshold' | 'items'> & {
   quantity: string
   unit_price: string
   amount: string
   amount_paid: string
+  low_stock_threshold: string
   items: SupplierPurchaseItemInput[] | null
   raw_text: string
 }
@@ -38,6 +41,7 @@ type ReviewDraft = Omit<AssistantCommand, 'quantity' | 'unit_price' | 'amount' |
 const intentLabels: Record<AssistantIntent, string> = {
   sale: 'Sale',
   stock_receipt: 'Stock received',
+  inventory_threshold: 'Inventory alert threshold',
   khata: 'Customer Khata',
   supplier_purchase: 'Supplier purchase',
   supplier_payment: 'Supplier payment',
@@ -55,6 +59,7 @@ function toDraft(command: AssistantCommand, rawText: string): ReviewDraft {
     unit_price: String(command.unit_price ?? ''),
     amount: String(command.amount ?? ''),
     amount_paid: String(command.amount_paid ?? '0'),
+    low_stock_threshold: String(command.low_stock_threshold ?? ''),
     items: command.items?.map(item => ({
       product_name: item.product_name,
       quantity: String(item.quantity),
@@ -78,6 +83,7 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [questionAnswer, setQuestionAnswer] = useState('')
+  const [questionRows, setQuestionRows] = useState<Array<Record<string, string | number | null>>>([])
   const [khataActive, setKhataActive] = useState(false)
   const [khataResult, setKhataResult] = useState<CreditConversation | null>(null)
 
@@ -110,6 +116,7 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
     setError('')
     setMessage('')
     setQuestionAnswer('')
+    setQuestionRows([])
     try {
       if (khataActive) {
         await sendKhataMessage(commandText)
@@ -122,6 +129,7 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
       if (parsed.intent === 'data_question') {
         const answer = await queryShopData(commandText)
         setQuestionAnswer(answer.answer)
+        setQuestionRows(answer.rows)
       } else if (parsed.intent === 'khata') {
         await sendKhataMessage(commandText)
       }
@@ -175,6 +183,10 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
       return Boolean(draft.items?.length)
         && draft.items!.every(item => item.product_name.trim() && numberIs(item.quantity, value => value > 0))
     }
+    if (draft.intent === 'inventory_threshold') {
+      return Boolean(draft.product_name?.trim())
+        && numberIs(draft.low_stock_threshold, value => value >= 0)
+    }
     if (draft.intent === 'expense') {
       return numberIs(draft.amount, value => value > 0) && Boolean(draft.category && draft.description?.trim())
     }
@@ -220,6 +232,16 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
           quantity: item.quantity,
         })))
         setMessage(`Stock updated: ${result.items.map(item => `${item.quantity_on_hand} ${item.product_name}`).join(', ')} on hand.`)
+        notifyInventoryUpdated()
+      } else if (draft.intent === 'inventory_threshold') {
+        const inventory = await getInventory()
+        const normalizedName = draft.product_name!.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
+        const matches = inventory.filter(item => item.product_name.trim().replace(/\s+/g, ' ').toLocaleLowerCase() === normalizedName)
+        if (matches.length !== 1) {
+          throw new Error(matches.length ? 'More than one product matches that name.' : `No tracked inventory item named "${draft.product_name}" was found.`)
+        }
+        await updateInventoryThreshold(matches[0].id, draft.low_stock_threshold)
+        setMessage(`Low-stock alert for ${matches[0].product_name} is now set to ${draft.low_stock_threshold}.`)
         notifyInventoryUpdated()
       } else if (draft.intent === 'expense') {
         const expense = await addExpense({
@@ -267,6 +289,7 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
     setDraft(null)
     setMessage('')
     setQuestionAnswer('')
+    setQuestionRows([])
     setError('')
   }
 
@@ -275,7 +298,7 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
       <div>
         <div className="eyebrow light">ONE COMMAND FOR YOUR SHOP</div>
         <h2 id="universal-command-heading">Tell Dukaan what happened.</h2>
-        <p>Describe a sale, stock receipt, Khata entry, supplier purchase, payment, expense, or ask about your shop.</p>
+        <p>Describe a sale, stock receipt, Khata entry, supplier purchase, payment, expense, change an inventory alert, or ask about your shop.</p>
       </div>
       <div className="universal-command-icon"><AudioLines size={23}/></div>
     </div>
@@ -286,7 +309,7 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
         maxLength={2000}
         value={text}
         onChange={event => setText(event.target.value)}
-        placeholder={'Try: “Sold 4 rice bags at 60 each, UPI”\n“Received 20 milk packets” · “Paid 500 to Ramesh” · “Electricity bill 1200”'}
+        placeholder={'Try: “Sold 4 rice bags at 60 each, UPI” · “How much rice is left?”\n“Received 20 milk packets” · “Paid 500 to Ramesh” · “Electricity bill 1200”'}
         rows={3}
       />
       <div className="universal-command-footer">
@@ -296,7 +319,11 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
     </form>
     {error && <div className="notice error">{error}</div>}
     {message && <div className="notice success">✓ {message}</div>}
-    {questionAnswer && <div className="assistant-answer"><b>Shop data</b><p>{questionAnswer}</p></div>}
+    {questionAnswer && <div className="assistant-answer"><b>Shop data</b><p>{questionAnswer}</p>
+      {questionRows.length > 0 && <div className="assistant-data-rows">{questionRows.map((row, index) => <article key={`${String(row.product_name ?? row.customer_name ?? 'row')}-${index}`}>
+        {Object.entries(row).map(([key, value]) => <span key={key}><b>{key.replace(/_/g, ' ')}:</b> {String(value ?? '—')}</span>)}
+      </article>)}</div>}
+    </div>}
     {draft && draft.intent !== 'khata' && draft.intent !== 'data_question' && draft.intent !== 'unknown' && <section className="assistant-review" aria-live="polite">
       <div className="assistant-review-heading">
         <div><span className="assistant-intent">Routed to {intentLabels[draft.intent]}</span><h3>Review before saving</h3></div>
@@ -319,6 +346,10 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
         </div>)}
         <button type="button" className="assistant-add-item" onClick={() => setDraft({ ...draft, items: [...(draft.items ?? []), { product_name: '', quantity: '', unit_cost: '' }] })}><Plus size={14}/> Add product</button>
       </div>}
+      {draft.intent === 'inventory_threshold' && <>
+        <label>Tracked product<input value={draft.product_name ?? ''} onChange={event => setDraft({ ...draft, product_name: event.target.value })}/></label>
+        <label>Alert when stock is at or below<input type="number" min="0" step="0.001" value={draft.low_stock_threshold} onChange={event => setDraft({ ...draft, low_stock_threshold: event.target.value })}/></label>
+      </>}
       {draft.intent === 'expense' && <>
         <div className="assistant-fields-row">
           <label>Amount<input type="number" min="0.01" step="0.01" value={draft.amount} onChange={event => setDraft({ ...draft, amount: event.target.value })}/></label>

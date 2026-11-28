@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db.session import Base
 from app.models.inventory import InventoryItem
+from app.models.supplier import Supplier
 from app.schemas.assistant import AssistantCommandInput, AssistantCommandOut, AssistantStockReceiptInput
 from app.services.groq_parser import GroqParser
 from app.api.routes import parse_assistant_command, receive_reviewed_inventory
@@ -85,6 +86,18 @@ class AssistantParserTests(unittest.TestCase):
         self.assertIsNone(result.amount)
         self.assertIsNone(result.items)
 
+    def test_inventory_threshold_command_captures_requested_alert_level(self):
+        parser, _ = self.make_parser({
+            "intent": "inventory_threshold",
+            "product_name": "rice bags",
+            "low_stock_threshold": 25,
+        })
+
+        result = parser.parse_assistant_command("Alert me when rice bags reach 25")
+
+        self.assertEqual(result.intent, "inventory_threshold")
+        self.assertEqual(result.low_stock_threshold, Decimal("25"))
+
 
 class AssistantRouteTests(unittest.TestCase):
     def setUp(self):
@@ -97,20 +110,21 @@ class AssistantRouteTests(unittest.TestCase):
         self.db.close()
         self.engine.dispose()
 
-    def test_command_route_passes_inventory_catalog_to_parser(self):
+    def test_command_route_passes_product_and_supplier_catalogs_to_parser(self):
         self.db.add(InventoryItem(
             product_name="rice bags",
             normalized_name="rice bags",
             quantity_on_hand=Decimal("10"),
         ))
+        self.db.add(Supplier(name="Fresh Foods", normalized_name="fresh foods"))
         self.db.commit()
 
         class FakeAssistantParser:
             def __init__(self):
                 self.args = None
 
-            def parse_assistant_command(self, text, inventory_products):
-                self.args = (text, inventory_products)
+            def parse_assistant_command(self, text, inventory_products, supplier_names):
+                self.args = (text, inventory_products, supplier_names)
                 return AssistantCommandOut(intent="sale", reply="Review the sale.")
 
         fake_parser = FakeAssistantParser()
@@ -120,7 +134,7 @@ class AssistantRouteTests(unittest.TestCase):
                 self.db,
             )
 
-        self.assertEqual(fake_parser.args, ("Sold rice", ["rice bags"]))
+        self.assertEqual(fake_parser.args, ("Sold rice", ["rice bags"], ["Fresh Foods"]))
         self.assertEqual(result.intent, "sale")
 
     def test_reviewed_stock_receipt_adds_user_confirmed_quantities(self):

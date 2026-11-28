@@ -263,6 +263,8 @@ class DataQueryInput(BaseModel):
 class DataQueryParseResult(BaseModel):
     intent: str
     customer_name: str | None = None
+    product_name: str | None = None
+    supplier_name: str | None = None
 
 
 class DataQueryOut(BaseModel):

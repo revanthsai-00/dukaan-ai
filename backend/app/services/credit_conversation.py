@@ -7,9 +7,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.credit import CreditConversation, CreditRepayment, CreditTransaction, CreditTransactionItem, Customer
+from app.models.expense import Expense
+from app.models.inventory import InventoryItem
+from app.models.sale import Sale
+from app.models.supplier import Supplier, SupplierPayment, SupplierPurchase, SupplierPurchaseItem
 from app.schemas.sale import CreditParseResult
 from app.services.groq_parser import GroqParser
-from app.services.inventory import deduct_stock
+from app.services.inventory import deduct_stock, normalize_product_name
 
 CENT = Decimal("0.01")
 BUSINESS_TIMEZONE = ZoneInfo("Asia/Kolkata")
@@ -408,7 +412,13 @@ def customer_due_reminders(db: Session, today: date | None = None) -> list[dict]
         (repayment.created_at, 1, repayment.id, repayment)
         for repayment in repayments
     ]
-    events.sort(key=lambda event: (event[0], event[1], event[2]))
+    events.sort(key=lambda event: (
+        event[0].replace(tzinfo=timezone.utc)
+        if event[0].tzinfo is None
+        else event[0].astimezone(timezone.utc),
+        event[1],
+        event[2],
+    ))
     outstanding_credits: list[dict] = []
     for _, _, _, event in events:
         if isinstance(event, CreditTransaction):
@@ -547,8 +557,308 @@ def get_credit_conversation(db: Session, conversation_id: str) -> dict:
 
 
 def answer_data_question(db: Session, question: str, parser: GroqParser) -> dict:
-    parsed = parser.parse_data_query(question)
+    inventory_products = db.scalars(
+        select(InventoryItem.product_name).order_by(InventoryItem.normalized_name)
+    ).all()
+    suppliers = db.scalars(select(Supplier).order_by(Supplier.normalized_name)).all()
+    parsed = parser.parse_data_query(
+        question,
+        inventory_products,
+        [supplier.name for supplier in suppliers],
+    )
     intent = parsed.intent.strip().lower()
+    if intent in {"inventory_status", "low_stock_items", "product_inventory"}:
+        inventory_query = select(InventoryItem).order_by(InventoryItem.normalized_name)
+        if intent == "product_inventory":
+            product_name = (parsed.product_name or "").strip()
+            if not product_name:
+                return {"answer": "Which product's stock would you like to check?", "rows": []}
+            normalized_name = " ".join(product_name.casefold().split())
+            item = db.scalar(
+                select(InventoryItem).where(InventoryItem.normalized_name == normalized_name)
+            )
+            if item is None:
+                return {"answer": f"{product_name} is not in the tracked inventory.", "rows": []}
+            quantity = Decimal(item.quantity_on_hand)
+            threshold = Decimal(item.low_stock_threshold)
+            status = "Low stock" if quantity <= threshold else "In stock"
+            return {
+                "answer": f"{item.product_name}: {quantity} on hand; restock alert at {threshold}. {status}.",
+                "rows": [{
+                    "product_name": item.product_name,
+                    "quantity_on_hand": quantity,
+                    "low_stock_threshold": threshold,
+                    "status": status,
+                }],
+            }
+
+        items = db.scalars(inventory_query).all()
+        rows = [
+            {
+                "product_name": item.product_name,
+                "quantity_on_hand": Decimal(item.quantity_on_hand),
+                "low_stock_threshold": Decimal(item.low_stock_threshold),
+                "status": "Low stock" if item.quantity_on_hand <= item.low_stock_threshold else "In stock",
+            }
+            for item in items
+        ]
+        if intent == "low_stock_items":
+            rows = [row for row in rows if row["status"] == "Low stock"]
+            if not rows:
+                return {"answer": "No products are at or below their restock thresholds.", "rows": []}
+            return {"answer": f"{len(rows)} products are at or below their restock thresholds.", "rows": rows}
+        if not rows:
+            return {"answer": "No products are being tracked in inventory yet.", "rows": []}
+        low_stock_count = sum(row["status"] == "Low stock" for row in rows)
+        return {
+            "answer": f"{len(rows)} products are tracked; {low_stock_count} are at or below their restock thresholds.",
+            "rows": rows,
+        }
+    if intent in {"sales_today", "recent_sales", "daily_summary"}:
+        report_date = datetime.now(BUSINESS_TIMEZONE).date()
+        start_local = datetime.combine(report_date, time.min, tzinfo=BUSINESS_TIMEZONE)
+        end_local = start_local + timedelta(days=1)
+        start = start_local.astimezone(timezone.utc)
+        end = end_local.astimezone(timezone.utc)
+        sales_query = select(Sale).order_by(Sale.created_at.desc())
+        if intent != "recent_sales":
+            sales_query = sales_query.where(Sale.created_at >= start, Sale.created_at < end)
+        if intent == "recent_sales":
+            sales_query = sales_query.limit(10)
+        sales = db.scalars(sales_query).all()
+        if intent == "recent_sales":
+            rows = [{
+                "product_name": sale.product_name,
+                "quantity": sale.quantity,
+                "unit_price": sale.unit_price,
+                "total_amount": sale.total_amount,
+                "payment_method": sale.payment_method or "unclassified",
+                "created_at": sale.created_at,
+            } for sale in sales[:10]]
+            return {
+                "answer": "Here are the latest recorded sales." if rows else "No sales are recorded yet.",
+                "rows": rows,
+            }
+
+        channel_totals = {"cash": Decimal("0"), "upi": Decimal("0"), "card": Decimal("0"), "other": Decimal("0"), "unclassified": Decimal("0")}
+        for sale in sales:
+            channel = sale.payment_method if sale.payment_method in channel_totals else "unclassified"
+            channel_totals[channel] += Decimal(sale.total_amount)
+        sales_total = sum(channel_totals.values(), Decimal("0"))
+        credits = db.scalars(
+            select(CreditTransaction).where(CreditTransaction.created_at >= start, CreditTransaction.created_at < end)
+        ).all()
+        credit_total = sum((Decimal(credit.amount) for credit in credits), Decimal("0"))
+        repayment_total = db.scalar(
+            select(func.coalesce(func.sum(CreditRepayment.amount), 0))
+            .where(CreditRepayment.created_at >= start, CreditRepayment.created_at < end)
+        )
+        expense_total = db.scalar(
+            select(func.coalesce(func.sum(Expense.amount), 0))
+            .where(Expense.expense_date == report_date)
+        )
+        supplier_purchase_paid = db.scalar(
+            select(func.coalesce(func.sum(SupplierPurchase.amount_paid), 0))
+            .where(SupplierPurchase.created_at >= start, SupplierPurchase.created_at < end)
+        )
+        supplier_later_paid = db.scalar(
+            select(func.coalesce(func.sum(SupplierPayment.amount), 0))
+            .where(SupplierPayment.created_at >= start, SupplierPayment.created_at < end)
+        )
+        supplier_paid = Decimal(supplier_purchase_paid or 0) + Decimal(supplier_later_paid or 0)
+        cost_rows = db.execute(
+            select(
+                SupplierPurchaseItem.product_name,
+                func.sum(SupplierPurchaseItem.line_total),
+                func.sum(SupplierPurchaseItem.quantity),
+            ).group_by(SupplierPurchaseItem.product_name)
+        ).all()
+        weighted_costs = {
+            normalize_product_name(name): (Decimal(cost or 0), Decimal(quantity or 0))
+            for name, cost, quantity in cost_rows if quantity
+        }
+        cost_of_goods = Decimal("0")
+        unpriced_revenue = Decimal("0")
+
+        def include_cost(product_name: str, quantity: Decimal, revenue: Decimal) -> None:
+            nonlocal cost_of_goods, unpriced_revenue
+            average_cost = weighted_costs.get(normalize_product_name(product_name))
+            if average_cost is None:
+                unpriced_revenue += revenue
+                return
+            cost, count = average_cost
+            cost_of_goods += (quantity * cost / count).quantize(CENT)
+
+        for sale in sales:
+            include_cost(sale.product_name, Decimal(sale.quantity), Decimal(sale.total_amount))
+        credit_ids = [credit.id for credit in credits]
+        if credit_ids:
+            credit_items = db.scalars(
+                select(CreditTransactionItem).where(CreditTransactionItem.credit_transaction_id.in_(credit_ids))
+            ).all()
+            items_by_credit: dict[int, list[CreditTransactionItem]] = {credit_id: [] for credit_id in credit_ids}
+            for item in credit_items:
+                items_by_credit[item.credit_transaction_id].append(item)
+            for credit in credits:
+                items = items_by_credit[credit.id]
+                if items:
+                    for item in items:
+                        include_cost(item.product_name, Decimal(item.quantity), Decimal(item.amount))
+                else:
+                    include_cost(credit.product_name, Decimal(credit.quantity), Decimal(credit.amount))
+        profit_known = unpriced_revenue == 0
+        gross_profit = sales_total + credit_total - cost_of_goods if profit_known else None
+        expenses_value = Decimal(expense_total or 0)
+        summary_row = {
+            "business_date": report_date,
+            "sales_total": sales_total,
+            "transactions": len(sales),
+            "cash_sales": channel_totals["cash"],
+            "upi_sales": channel_totals["upi"],
+            "card_sales": channel_totals["card"],
+            "other_sales": channel_totals["other"],
+            "unclassified_sales": channel_totals["unclassified"],
+            "credits_given": credit_total,
+            "repayments_received": Decimal(repayment_total or 0),
+            "expenses_total": expenses_value,
+            "supplier_payments": supplier_paid,
+            "cost_of_goods_sold": cost_of_goods.quantize(CENT),
+            "estimated_gross_profit": gross_profit,
+            "estimated_net_profit": gross_profit - expenses_value if gross_profit is not None else None,
+            "cost_data_complete": profit_known,
+            "unpriced_revenue": unpriced_revenue.quantize(CENT),
+            "net_after_recorded_outflows": sales_total + Decimal(repayment_total or 0) - expenses_value - supplier_paid,
+        }
+        if intent == "sales_today":
+            return {
+                "answer": f"Today's recorded sales are ₹{sales_total} across {len(sales)} transactions.",
+                "rows": [{"today_sales": sales_total, "transactions": len(sales)}],
+            }
+        answer = (
+            f"Today's sales are ₹{sales_total}; expenses ₹{expenses_value}; supplier payments ₹{supplier_paid}. "
+            f"Estimated net profit is ₹{summary_row['estimated_net_profit']}."
+            if summary_row["estimated_net_profit"] is not None
+            else f"Today's sales are ₹{sales_total}; expenses ₹{expenses_value}; supplier payments ₹{supplier_paid}. "
+            f"Profit is unavailable because ₹{summary_row['unpriced_revenue']} of today's sales or credit has no recorded supplier cost."
+        )
+        return {"answer": answer, "rows": [summary_row]}
+    if intent in {"expenses_today", "recent_expenses"}:
+        report_date = datetime.now(BUSINESS_TIMEZONE).date()
+        expense_query = select(Expense)
+        if intent == "expenses_today":
+            expense_query = expense_query.where(Expense.expense_date == report_date)
+        expense_query = expense_query.order_by(Expense.created_at.desc())
+        if intent == "recent_expenses":
+            expense_query = expense_query.limit(10)
+        expenses = db.scalars(expense_query).all()
+        rows = [{
+            "description": expense.description,
+            "category": expense.category,
+            "amount": expense.amount,
+            "expense_date": expense.expense_date,
+            "created_at": expense.created_at,
+        } for expense in expenses]
+        total = sum((Decimal(expense.amount) for expense in expenses), Decimal("0"))
+        if not rows:
+            answer = "No expenses found for that period."
+        elif intent == "expenses_today":
+            answer = f"Today's recorded expenses total ₹{total}."
+        else:
+            answer = f"The latest {len(rows)} recorded expenses total ₹{total}."
+        return {"answer": answer, "rows": rows}
+    if intent in {"supplier_balances", "supplier_balance", "supplier_history"}:
+        supplier_name = (parsed.supplier_name or "").strip()
+        if intent in {"supplier_balance", "supplier_history"} and not supplier_name:
+            return {"answer": "Which supplier would you like to check?", "rows": []}
+        if supplier_name:
+            supplier = db.scalar(
+                select(Supplier).where(
+                    Supplier.normalized_name == " ".join(supplier_name.casefold().split())
+                )
+            )
+            if supplier is None:
+                return {"answer": f"I could not find a supplier named {supplier_name}.", "rows": []}
+            purchases = db.scalars(
+                select(SupplierPurchase).where(SupplierPurchase.supplier_id == supplier.id)
+            ).all()
+            payments = db.scalars(
+                select(SupplierPayment).where(SupplierPayment.supplier_id == supplier.id)
+            ).all()
+            purchased = sum((Decimal(purchase.total_amount) for purchase in purchases), Decimal("0"))
+            paid_on_purchase = sum((Decimal(purchase.amount_paid) for purchase in purchases), Decimal("0"))
+            later_paid = sum((Decimal(payment.amount) for payment in payments), Decimal("0"))
+            balance = purchased - paid_on_purchase - later_paid
+            if intent == "supplier_balance":
+                return {
+                    "answer": f"You owe {supplier.name} ₹{balance} on recorded purchases.",
+                    "rows": [{
+                        "supplier_name": supplier.name,
+                        "total_purchased": purchased,
+                        "paid": paid_on_purchase + later_paid,
+                        "outstanding": balance,
+                    }],
+                }
+            purchase_ids = [purchase.id for purchase in purchases]
+            items_by_purchase: dict[int, list[str]] = {purchase_id: [] for purchase_id in purchase_ids}
+            if purchase_ids:
+                for item in db.scalars(
+                    select(SupplierPurchaseItem).where(SupplierPurchaseItem.purchase_id.in_(purchase_ids))
+                ).all():
+                    items_by_purchase[item.purchase_id].append(item.product_name)
+            events = [
+                (purchase.created_at, 0, purchase.id, "purchase", purchase)
+                for purchase in purchases
+            ] + [
+                (payment.created_at, 1, payment.id, "payment", payment)
+                for payment in payments
+            ]
+            events.sort(key=lambda event: (
+                event[0].replace(tzinfo=timezone.utc)
+                if event[0].tzinfo is None
+                else event[0].astimezone(timezone.utc),
+                event[1],
+                event[2],
+            ))
+            outstanding = Decimal("0")
+            rows = []
+            for event_index, (_, _, event_id, kind, event) in enumerate(events):
+                if kind == "purchase":
+                    outstanding += Decimal(event.total_amount) - Decimal(event.amount_paid)
+                    amount, description = event.total_amount, ", ".join(items_by_purchase[event_id])
+                else:
+                    outstanding -= Decimal(event.amount)
+                    amount, description = event.amount, event.source_text
+                if event_index >= len(events) - 20:
+                    rows.append({
+                        "entry_type": kind,
+                        "amount": amount,
+                        "description": description,
+                        "outstanding": outstanding,
+                        "created_at": event.created_at,
+                    })
+            return {"answer": f"Here is {supplier.name}'s recent supplier ledger.", "rows": rows}
+
+        rows = []
+        for supplier in suppliers:
+            purchases = db.scalars(
+                select(SupplierPurchase).where(SupplierPurchase.supplier_id == supplier.id)
+            ).all()
+            payments = db.scalars(
+                select(SupplierPayment).where(SupplierPayment.supplier_id == supplier.id)
+            ).all()
+            total = sum((Decimal(purchase.total_amount) for purchase in purchases), Decimal("0"))
+            paid = sum((Decimal(purchase.amount_paid) for purchase in purchases), Decimal("0"))
+            paid += sum((Decimal(payment.amount) for payment in payments), Decimal("0"))
+            rows.append({
+                "supplier_name": supplier.name,
+                "total_purchased": total,
+                "paid": paid,
+                "outstanding": total - paid,
+            })
+        return {
+            "answer": f"Recorded supplier balances for {len(rows)} suppliers." if rows else "No supplier purchases are recorded yet.",
+            "rows": rows,
+        }
     balances = customer_balances(db)
     if intent in {"customer_balance", "customer_history"}:
         if not parsed.customer_name:
@@ -582,11 +892,7 @@ def answer_data_question(db: Session, question: str, parser: GroqParser) -> dict
         ).all()
         result = [{"customer_name": name, "amount": repayment.amount, "created_at": repayment.created_at} for repayment, name in rows]
         return {"answer": "Here are the latest confirmed repayments.", "rows": result}
-    if intent == "sales_today":
-        start = datetime.combine(datetime.now(timezone.utc).date(), time.min, tzinfo=timezone.utc)
-        from app.models.sale import Sale
-        amount, count = db.execute(
-            select(func.coalesce(func.sum(Sale.total_amount), 0), func.count(Sale.id)).where(Sale.created_at >= start)
-        ).one()
-        return {"answer": f"Today's recorded sales are ₹{amount} across {count} transactions.", "rows": [{"today_sales": amount, "transactions": count}]}
-    return {"answer": "I can answer customer balances and histories, total outstanding, top debtors, recent credits or repayments, and today's sales.", "rows": []}
+    return {
+        "answer": "I can look up inventory and alerts, sales and daily totals, expenses, supplier balances and history, customer balances and history, repayments, and recent credits.",
+        "rows": [],
+    }

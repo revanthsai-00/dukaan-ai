@@ -41,7 +41,8 @@ def parse_assistant_command(payload: AssistantCommandInput, db: Session = Depend
         inventory_products = db.scalars(
             select(InventoryItem.product_name).order_by(InventoryItem.normalized_name)
         ).all()
-        return parser.parse_assistant_command(text, inventory_products)
+        supplier_names = db.scalars(select(Supplier.name).order_by(Supplier.normalized_name)).all()
+        return parser.parse_assistant_command(text, inventory_products, supplier_names)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

@@ -10,8 +10,11 @@ from app.api.routes import mark_customer_reminded
 from app.db.session import Base
 from app.models.credit import CreditConversation, CreditRepayment, CreditTransaction, CreditTransactionItem, Customer
 from app.models.inventory import InventoryItem
-from app.schemas.sale import CreditItem, CreditParseResult, CustomerDueReminderOut, CustomerReminderMarkedOut
-from app.services.credit_conversation import customer_balances, customer_due_reminders, customer_history, process_credit_message
+from app.models.expense import Expense
+from app.models.sale import Sale
+from app.models.supplier import Supplier, SupplierPayment, SupplierPurchase, SupplierPurchaseItem
+from app.schemas.sale import CreditItem, CreditParseResult, CustomerDueReminderOut, CustomerReminderMarkedOut, DataQueryParseResult
+from app.services.credit_conversation import answer_data_question, customer_balances, customer_due_reminders, customer_history, process_credit_message
 from app.services.inventory import InsufficientStock
 
 
@@ -22,6 +25,9 @@ class FakeGroqParser:
         self.results = iter(results)
 
     def parse_credit(self, text, pending):
+        return next(self.results)
+
+    def parse_data_query(self, question, inventory_products=None, supplier_names=None):
         return next(self.results)
 
 
@@ -304,6 +310,159 @@ class CreditConversationTests(unittest.TestCase):
             CustomerReminderMarkedOut.model_validate(result).customer_id,
             customer.id,
         )
+
+    def test_inventory_question_returns_current_products_and_low_stock_status(self):
+        rice = self.db.scalar(select(InventoryItem).where(InventoryItem.normalized_name == "rice bags"))
+        rice.quantity_on_hand = Decimal("12")
+        rice.low_stock_threshold = Decimal("20")
+        self.db.commit()
+        parser = FakeGroqParser([DataQueryParseResult(intent="inventory_status")])
+
+        result = answer_data_question(self.db, "What's in stock?", parser)
+
+        rice_row = next(row for row in result["rows"] if row["product_name"] == "rice bags")
+        self.assertIn("5 products are tracked", result["answer"])
+        self.assertEqual(rice_row["quantity_on_hand"], Decimal("12.000"))
+        self.assertEqual(rice_row["status"], "Low stock")
+
+    def test_low_stock_question_only_lists_products_at_or_below_threshold(self):
+        parser = FakeGroqParser([DataQueryParseResult(intent="low_stock_items")])
+
+        result = answer_data_question(self.db, "Which products are low?", parser)
+
+        self.assertEqual(result["rows"], [])
+        self.assertIn("No products are at or below", result["answer"])
+        item = self.db.scalar(select(InventoryItem).where(InventoryItem.normalized_name == "oil tins"))
+        item.quantity_on_hand = Decimal("2")
+        item.low_stock_threshold = Decimal("5")
+        self.db.commit()
+        result = answer_data_question(
+            self.db,
+            "Which products are low?",
+            FakeGroqParser([DataQueryParseResult(intent="low_stock_items")]),
+        )
+        self.assertEqual([row["product_name"] for row in result["rows"]], ["oil tins"])
+
+    def test_product_inventory_query_matches_catalog_name_and_handles_unknown(self):
+        parser = FakeGroqParser([DataQueryParseResult(intent="product_inventory", product_name="  RICE   BAGS ")])
+
+        result = answer_data_question(self.db, "How much rice is left?", parser)
+
+        self.assertEqual(result["rows"][0]["product_name"], "rice bags")
+        self.assertIn("1000.000 on hand", result["answer"])
+        missing = answer_data_question(
+            self.db,
+            "How much tea is left?",
+            FakeGroqParser([DataQueryParseResult(intent="product_inventory", product_name="tea")]),
+        )
+        self.assertIn("not in the tracked inventory", missing["answer"])
+
+    def test_daily_summary_reads_sales_costs_expenses_and_supplier_payments(self):
+        supplier = Supplier(name="Fresh Foods", normalized_name="fresh foods")
+        self.db.add(supplier)
+        self.db.flush()
+        purchase = SupplierPurchase(
+            supplier_id=supplier.id,
+            total_amount=Decimal("50"),
+            amount_paid=Decimal("25"),
+            source_text="rice bags",
+        )
+        self.db.add(purchase)
+        self.db.flush()
+        self.db.add_all([
+            SupplierPurchaseItem(
+                purchase_id=purchase.id,
+                product_name="rice bags",
+                quantity=Decimal("10"),
+                unit_cost=Decimal("5"),
+                line_total=Decimal("50"),
+            ),
+            Sale(
+                product_name="rice bags",
+                quantity=Decimal("1"),
+                unit_price=Decimal("10"),
+                total_amount=Decimal("10"),
+                payment_method="cash",
+                source_text="sold rice",
+            ),
+            Expense(
+                amount=Decimal("2"),
+                category="transport",
+                description="delivery",
+                expense_date=datetime.now(ZoneInfo("Asia/Kolkata")).date(),
+            ),
+        ])
+        self.db.commit()
+
+        result = answer_data_question(
+            self.db,
+            "How did my shop do today?",
+            FakeGroqParser([DataQueryParseResult(intent="daily_summary")]),
+        )
+
+        summary = result["rows"][0]
+        self.assertEqual(summary["sales_total"], Decimal("10.00"))
+        self.assertEqual(summary["cash_sales"], Decimal("10.00"))
+        self.assertEqual(summary["expenses_total"], Decimal("2.00"))
+        self.assertEqual(summary["supplier_payments"], Decimal("25.00"))
+        self.assertEqual(summary["estimated_net_profit"], Decimal("3.00"))
+
+    def test_expense_query_returns_today_expense_rows(self):
+        self.db.add(Expense(
+            amount=Decimal("120"),
+            category="utilities",
+            description="electricity",
+            expense_date=datetime.now(ZoneInfo("Asia/Kolkata")).date(),
+        ))
+        self.db.commit()
+
+        result = answer_data_question(
+            self.db,
+            "What were my expenses today?",
+            FakeGroqParser([DataQueryParseResult(intent="expenses_today")]),
+        )
+
+        self.assertEqual(result["rows"][0]["description"], "electricity")
+        self.assertEqual(result["rows"][0]["amount"], Decimal("120.00"))
+
+    def test_supplier_balance_and_history_queries_read_ledger(self):
+        supplier = Supplier(name="Fresh Foods", normalized_name="fresh foods")
+        self.db.add(supplier)
+        self.db.flush()
+        purchase = SupplierPurchase(
+            supplier_id=supplier.id,
+            total_amount=Decimal("100"),
+            amount_paid=Decimal("20"),
+            source_text="rice delivery",
+        )
+        self.db.add(purchase)
+        self.db.flush()
+        self.db.add_all([
+            SupplierPurchaseItem(
+                purchase_id=purchase.id,
+                product_name="rice bags",
+                quantity=Decimal("2"),
+                unit_cost=Decimal("50"),
+                line_total=Decimal("100"),
+            ),
+            SupplierPayment(supplier_id=supplier.id, amount=Decimal("30"), source_text="paid later"),
+        ])
+        self.db.commit()
+
+        balance = answer_data_question(
+            self.db,
+            "How much do I owe Fresh Foods?",
+            FakeGroqParser([DataQueryParseResult(intent="supplier_balance", supplier_name="Fresh Foods")]),
+        )
+        history = answer_data_question(
+            self.db,
+            "Show Fresh Foods ledger",
+            FakeGroqParser([DataQueryParseResult(intent="supplier_history", supplier_name="Fresh Foods")]),
+        )
+
+        self.assertEqual(balance["rows"][0]["outstanding"], Decimal("50.00"))
+        self.assertEqual([row["entry_type"] for row in history["rows"]], ["purchase", "payment"])
+        self.assertEqual(history["rows"][-1]["outstanding"], Decimal("50.00"))
 
     def test_multiple_credit_items_save_under_one_confirmed_credit(self):
         parser = FakeGroqParser([
