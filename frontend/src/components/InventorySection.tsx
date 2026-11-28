@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { PackagePlus, RefreshCw, Send } from 'lucide-react'
+import { AlertTriangle, PackagePlus, RefreshCw, Send } from 'lucide-react'
 import { getInventory, receiveInventory, type InventoryItem } from '../lib/api'
 import './inventory.css'
 
 const quantity = (value: string | number) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 }).format(Number(value || 0))
+const LOW_STOCK_THRESHOLD = 50
 
 export function InventorySection() {
   const [items, setItems] = useState<InventoryItem[]>([])
@@ -11,6 +12,7 @@ export function InventorySection() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const lowStockItems = items.filter(item => Number(item.quantity_on_hand) <= LOW_STOCK_THRESHOLD)
 
   const refresh = useCallback(async () => {
     setItems(await getInventory())
@@ -55,11 +57,18 @@ export function InventorySection() {
     </div>
     {message && <div className="notice success">{message}</div>}
     {error && <div className="notice error">{error}</div>}
+    {lowStockItems.length > 0 && <div className="inventory-low-stock" role="status">
+      <AlertTriangle size={17} aria-hidden="true"/>
+      <span><strong>Low stock alert:</strong> {lowStockItems.length} {lowStockItems.length === 1 ? 'item is' : 'items are'} at or below {LOW_STOCK_THRESHOLD} units.</span>
+    </div>}
     <div className="inventory-list" aria-live="polite">
       {items.length === 0
         ? <p className="inventory-empty"><PackagePlus size={18}/> No stock recorded. Describe your first received goods above.</p>
         : items.map(item => <article className="inventory-row" key={item.id}>
-          <span>{item.product_name}</span>
+          <span className="inventory-product">
+            {item.product_name}
+            {Number(item.quantity_on_hand) <= LOW_STOCK_THRESHOLD && <span className="inventory-low-stock-badge">Low stock</span>}
+          </span>
           <strong>{quantity(item.quantity_on_hand)}</strong>
         </article>)}
     </div>

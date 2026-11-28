@@ -8,6 +8,10 @@
 .inventory-receive button:disabled{opacity:.45;cursor:not-allowed}
 .inventory-examples{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
 .inventory-examples button{border:1px solid #e4ebdf;border-radius:20px;padding:6px 9px;background:#f6f8f3;color:#62745f;font:10px 'DM Sans';cursor:pointer}
+.inventory-low-stock{display:flex;align-items:center;gap:8px;margin-top:12px;border:1px solid #f0d7a1;border-radius:8px;padding:9px 11px;background:#fff8e9;color:#79541b;font-size:11px;line-height:1.5}
+.inventory-low-stock svg{flex:none;color:#b57916}
+.inventory-product{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.inventory-low-stock-badge{border-radius:20px;padding:3px 7px;background:#fff0d0;color:#855a12;font-size:9px;font-weight:700;text-transform:none}
 .inventory-list{margin-top:13px}
 .inventory-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #eff1ed;padding:10px 2px;color:#34483a;font-size:11px;text-transform:capitalize}
 .inventory-row strong{font:700 12px Manrope;color:#36583a}
