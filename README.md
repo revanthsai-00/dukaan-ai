@@ -4,6 +4,7 @@ Voice-first bookkeeping for small shops. The React dashboard, FastAPI backend, a
 
 ## Features
 
+- One AI-routed command box for sales, stock receipts, Khata, supplier purchases/payments, expenses, and shop-data questions; extracted transaction details are reviewed before saving.
 - Daily sales totals, transaction count, average sale, and recent sales dashboard.
 - Natural-language sale entry in English, Telugu, or mixed Telugu-English.
 - Inventory balances with single- or multi-product natural-language stock-receipt entry (for example, “Received 100 rice bags and 50 oil tins”); sales and confirmed Khata credits deduct stock automatically.
@@ -26,7 +27,7 @@ docker compose up --build
 
 Open the app at http://localhost:3000. The backend API is at http://localhost:8000 and its interactive docs are at http://localhost:8000/docs.
 
-The app and dashboard start without a Groq key. Sales voice entry, Khata conversation parsing, and natural-language shop-data questions need `GROQ_API_KEY`; without it, those actions return an explicit “GROQ_API_KEY is not set” message. Add a key to `.env` only if you want those AI features. The key is never required to build or open the main screen. `DATABASE_URL` is required; the backend fails with a configuration error rather than silently trying `localhost` if it is missing.
+The app and dashboard start without a Groq key. The unified command router, Khata conversation parsing, and natural-language shop-data questions need `GROQ_API_KEY`; without it, those actions return an explicit “GROQ_API_KEY is not set” message. Add a key to `.env` only if you want those AI features. The key is never required to build or open the main screen. `DATABASE_URL` is required; the backend fails with a configuration error rather than silently trying `localhost` if it is missing.
 
 PostgreSQL data is kept in the `dukaan_pgdata` Docker volume. To stop the app while preserving data, run `docker compose down`. To start it again, run `docker compose up -d`. The database port and backend port are also published for local development.
 
@@ -61,9 +62,11 @@ Open http://localhost:5173. Vite proxies `/api` requests to the local FastAPI se
 ## API endpoints
 
 - `GET /api/health`, `GET /api/summary`, `GET /api/daily-summary`, `GET /api/expenses`, `GET /api/sales`
+- `POST /api/assistant/command` — classify a shop command and extract a reviewable draft without saving it
 - `GET /api/inventory` — current product quantities and per-product low-stock thresholds
 - `PATCH /api/inventory/{item_id}/threshold` body: `{"low_stock_threshold":25}` — update a product's alert level
 - `POST /api/inventory/receive` body: `{"text":"Received 100 rice bags and 50 oil tins"}` — add one or more received products
+- `POST /api/inventory/receive/reviewed` — save structured stock receipt items after the owner reviews them in the assistant
 - `GET /api/suppliers`, `GET /api/suppliers/{supplier_id}/ledger` — supplier balances and purchase/payment history
 - `POST /api/suppliers/purchases` — record supplier, item quantities/unit costs, and amount paid; inventory updates in the same transaction
 - `POST /api/suppliers/{supplier_id}/payments` — record a later payment against the supplier balance

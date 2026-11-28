@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw, Send } from 'lucide-react'
 import { addExpense, getExpenses, type Expense } from '../lib/api'
-import { notifyDailySummaryUpdated } from '../lib/inventoryEvents'
+import { EXPENSES_UPDATED_EVENT, notifyDailySummaryUpdated } from '../lib/inventoryEvents'
 import './expenses.css'
 
 const money = (value: string | number) => new Intl.NumberFormat('en-IN', {
@@ -24,7 +24,10 @@ export function ExpenseSection() {
   }, [])
 
   useEffect(() => {
-    refresh().catch((reason: Error) => setError(reason.message))
+    const handleExpensesUpdated = () => { refresh().catch((reason: Error) => setError(reason.message)) }
+    window.addEventListener(EXPENSES_UPDATED_EVENT, handleExpensesUpdated)
+    handleExpensesUpdated()
+    return () => window.removeEventListener(EXPENSES_UPDATED_EVENT, handleExpensesUpdated)
   }, [refresh])
 
   async function submit(event: React.FormEvent) {

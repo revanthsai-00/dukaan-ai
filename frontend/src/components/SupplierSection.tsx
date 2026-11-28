@@ -9,7 +9,7 @@ import {
   type SupplierLedgerEntry,
   type SupplierPurchaseItemInput,
 } from '../lib/api'
-import { notifyInventoryUpdated } from '../lib/inventoryEvents'
+import { SUPPLIERS_UPDATED_EVENT, notifyInventoryUpdated } from '../lib/inventoryEvents'
 import './supplier.css'
 
 const money = (value: string | number) => new Intl.NumberFormat('en-IN', {
@@ -37,7 +37,10 @@ export function SupplierSection() {
   }, [])
 
   useEffect(() => {
-    refresh().catch((reason: Error) => setError(reason.message))
+    const handleSuppliersUpdated = () => { refresh().catch((reason: Error) => setError(reason.message)) }
+    window.addEventListener(SUPPLIERS_UPDATED_EVENT, handleSuppliersUpdated)
+    handleSuppliersUpdated()
+    return () => window.removeEventListener(SUPPLIERS_UPDATED_EVENT, handleSuppliersUpdated)
   }, [refresh])
 
   async function submitPurchase(event: React.FormEvent) {

@@ -9,6 +9,9 @@ export type Supplier = { id: number; name: string; total_purchased: string; outs
 export type SupplierPurchaseItemInput = { product_name: string; quantity: string; unit_cost: string }
 export type SupplierPurchaseInput = { supplier_name: string; items: SupplierPurchaseItemInput[]; amount_paid: string }
 export type SupplierLedgerEntry = { id: number; entry_type: 'purchase' | 'payment'; amount: string; amount_paid: string; outstanding: string; description: string; created_at: string }
+export type AssistantItem = { product_name: string; quantity: string; unit_cost?: string | null }
+export type AssistantIntent = 'sale' | 'stock_receipt' | 'khata' | 'supplier_purchase' | 'supplier_payment' | 'expense' | 'data_question' | 'unknown'
+export type AssistantCommand = { intent: AssistantIntent; reply: string; product_name: string | null; quantity: string | null; unit_price: string | null; payment_method: 'cash' | 'upi' | 'card' | 'other' | null; items: AssistantItem[] | null; supplier_name: string | null; amount: string | null; amount_paid: string | null; category: 'rent' | 'utilities' | 'wages' | 'transport' | 'other' | null; description: string | null }
 export type CreditItem = { product_name: string; quantity: string; unit_price: string }
 export type Credit = { id: number; customer_id: number; customer_name: string; product_name: string; quantity: string; unit_price: string; amount: string; due_date: string | null; source_text: string; created_at: string; items: CreditItem[] | null }
 export type Repayment = { id: number; customer_id: number; customer_name: string; amount: string; source_text: string; created_at: string }
@@ -18,6 +21,7 @@ export type KhataHistoryEntry = { id: number; entry_type: 'credit' | 'repayment'
 export type CustomerKhata = { customer_id: number; customer_name: string; outstanding: string; entries: KhataHistoryEntry[] }
 export type CreditPending = { transaction_type?: 'credit' | 'repayment'; customer_name?: string | null; amount?: string | null; product_name?: string | null; quantity?: string | null; unit_price?: string | null; items?: CreditItem[] | null; source_text?: string }
 export type CreditConversation = { conversation_id: string; status: string; reply: string; pending: CreditPending | null; credit: Credit | null; repayment: Repayment | null }
+export type DataQuery = { answer: string; rows: Array<Record<string, string | number | null>> }
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } })
   const data = await response.json().catch(() => ({}))
@@ -28,11 +32,15 @@ export const getSummary = () => request<Summary>('/api/summary')
 export const getDailySummary = () => request<DailySummary>('/api/daily-summary')
 export const getExpenses = () => request<Expense[]>('/api/expenses')
 export const addExpense = (expense: { amount: string; category: string; description: string }) => request<Expense>('/api/expenses', { method: 'POST', body: JSON.stringify(expense) })
+export const parseAssistantCommand = (text: string) => request<AssistantCommand>('/api/assistant/command', { method: 'POST', body: JSON.stringify({ text }) })
+export const queryShopData = (question: string) => request<DataQuery>('/api/khata/query', { method: 'POST', body: JSON.stringify({ question }) })
 export const getSales = () => request<Sale[]>('/api/sales')
 export const addSaleFromText = (text: string, payment_method: string) => request<Sale>('/api/sales/voice', { method: 'POST', body: JSON.stringify({ text, payment_method }) })
+export const addManualSale = (sale: { product_name: string; quantity: string; unit_price: string; payment_method: 'cash' | 'upi' | 'card' | 'other'; source_text: string }) => request<Sale>('/api/sales/manual', { method: 'POST', body: JSON.stringify(sale) })
 export const getInventory = () => request<InventoryItem[]>('/api/inventory')
 export const updateInventoryThreshold = (itemId: number, low_stock_threshold: string) => request<InventoryItem>(`/api/inventory/${itemId}/threshold`, { method: 'PATCH', body: JSON.stringify({ low_stock_threshold }) })
 export const receiveInventory = (text: string) => request<InventoryReceipt>('/api/inventory/receive', { method: 'POST', body: JSON.stringify({ text }) })
+export const receiveReviewedInventory = (items: AssistantItem[]) => request<InventoryReceipt>('/api/inventory/receive/reviewed', { method: 'POST', body: JSON.stringify({ items }) })
 export const getSuppliers = () => request<Supplier[]>('/api/suppliers')
 export const getSupplierLedger = (supplierId: number) => request<SupplierLedgerEntry[]>(`/api/suppliers/${supplierId}/ledger`)
 export const receiveSupplierPurchase = (payload: SupplierPurchaseInput) => request<{ id: number; supplier_id: number; total_amount: string; amount_paid: string; outstanding: string; created_at: string }>('/api/suppliers/purchases', { method: 'POST', body: JSON.stringify(payload) })

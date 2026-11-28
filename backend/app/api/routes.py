@@ -10,6 +10,7 @@ from app.models.expense import Expense
 from app.models.sale import Sale
 from app.models.credit import CreditRepayment, CreditTransaction, CreditTransactionItem, Customer
 from app.models.supplier import Supplier, SupplierPayment, SupplierPurchase, SupplierPurchaseItem
+from app.schemas.assistant import AssistantCommandInput, AssistantCommandOut, AssistantStockReceiptInput
 from app.schemas.sale import CreditConversationInput, CreditConversationOut, CreditOut, CustomerBalanceOut, CustomerDueReminderOut, CustomerKhataOut, CustomerReminderMarkedOut, DailySummaryOut, DataQueryInput, DataQueryOut, ExpenseInput, ExpenseOut, InventoryItemOut, InventoryReceiptInput, InventoryReceiptOut, InventoryThresholdUpdate, RepaymentOut, SaleCreate, SaleOut, SupplierLedgerEntryOut, SupplierOut, SupplierPaymentInput, SupplierPaymentOut, SupplierPurchaseInput, SupplierPurchaseOut, VoiceSaleInput
 from app.services.groq_parser import GroqParser
 from app.services.credit_conversation import answer_data_question, customer_balances, customer_due_reminders, customer_history, get_credit_conversation, process_credit_message
@@ -29,6 +30,21 @@ def _business_day_bounds(report_date: date) -> tuple[datetime, datetime]:
 @router.get("/health")
 def health():
     return {"status": "ok", "service": "dukaan-ai-api"}
+
+
+@router.post("/assistant/command", response_model=AssistantCommandOut)
+def parse_assistant_command(payload: AssistantCommandInput, db: Session = Depends(get_db)):
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Enter a shop command.")
+    try:
+        inventory_products = db.scalars(
+            select(InventoryItem.product_name).order_by(InventoryItem.normalized_name)
+        ).all()
+        return parser.parse_assistant_command(text, inventory_products)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
 
 @router.get("/sales", response_model=list[SaleOut])
 def list_sales(limit: int = 50, db: Session = Depends(get_db)):
@@ -231,6 +247,18 @@ def receive_inventory(payload: InventoryReceiptInput, db: Session = Depends(get_
         raise HTTPException(status_code=422, detail="A single stock receipt can contain at most 100 products.")
     if any(not name.strip() or quantity <= 0 or quantity > Decimal("999999999") for name, quantity in entries):
         raise HTTPException(status_code=422, detail="Each product needs a name and a positive quantity within the supported range.")
+    try:
+        return {"items": receive_stock_batch(db, entries)}
+    except InventoryError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/inventory/receive/reviewed", response_model=InventoryReceiptOut)
+def receive_reviewed_inventory(payload: AssistantStockReceiptInput, db: Session = Depends(get_db)):
+    entries = [(item.product_name.strip(), item.quantity) for item in payload.items]
+    if any(not name for name, _ in entries):
+        raise HTTPException(status_code=422, detail="Each received product needs a name.")
     try:
         return {"items": receive_stock_batch(db, entries)}
     except InventoryError as exc:

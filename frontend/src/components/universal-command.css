@@ -1,0 +1,34 @@
+.universal-command-card{margin-bottom:20px}
+.universal-command-heading{display:flex;justify-content:space-between;align-items:start;gap:14px;margin-bottom:17px}
+.universal-command-heading h2{font:700 20px Manrope;letter-spacing:-.6px;margin:7px 0 5px}
+.universal-command-heading p{font-size:12px;line-height:1.55;color:#c1d1c5;margin:0;max-width:680px}
+.universal-command-icon{flex:0 0 42px;width:42px;height:42px;border-radius:12px;background:#ffffff17;display:grid;place-items:center;color:#d3edb7}
+.universal-command-card textarea{resize:vertical;width:100%;border:1px solid #ffffff30;background:#ffffff0d;border-radius:11px;padding:14px;color:#fff;font:13px 'DM Sans';outline:none;min-height:84px}
+.universal-command-card textarea:focus{border-color:#b7d69b}
+.universal-command-card textarea::placeholder{color:#c0d0c4;line-height:1.7}
+.universal-command-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:11px}
+.universal-command-footer>span{display:flex;align-items:center;gap:7px;font-size:10px;line-height:1.5;color:#b5c8ba}
+.universal-command-footer>button,.assistant-review-actions>button{border:0;border-radius:8px;background:#d5efb4;color:#183d2c;padding:10px 13px;font:700 11px 'DM Sans';display:flex;align-items:center;gap:8px;cursor:pointer}
+.universal-command-footer>button:disabled,.assistant-review-actions>button:disabled{opacity:.5;cursor:not-allowed}
+.assistant-review,.assistant-answer{margin-top:13px;padding:14px;background:#fff;border:1px solid #e8ece5;border-radius:10px;color:#34483a}
+.assistant-review-heading{display:flex;justify-content:space-between;align-items:start;gap:10px;margin-bottom:9px}
+.assistant-review-heading h3{margin:4px 0 0;font:700 14px Manrope;color:#264630}
+.assistant-intent{font-size:9px;letter-spacing:.8px;text-transform:uppercase;font-weight:700;color:#668a54}
+.assistant-dismiss{border:0;background:#f1f5ed;color:#647763;border-radius:7px;width:29px;height:29px;display:grid;place-items:center;cursor:pointer}
+.assistant-review label{display:flex;flex-direction:column;gap:5px;margin:9px 0;color:#647367;font-size:10px}
+.assistant-review input,.assistant-review select{width:100%;min-width:0;border:1px solid #e0e7dc;border-radius:7px;padding:9px;color:#26382d;background:#fff;font:11px 'DM Sans'}
+.assistant-review input:focus,.assistant-review select:focus{outline:1px solid #8eae78}
+.assistant-fields-row{display:flex;align-items:end;gap:9px}
+.assistant-fields-row>label{flex:1}
+.assistant-parser-reply,.assistant-review>p,.assistant-answer p{font-size:10px;line-height:1.55;color:#768378;margin:5px 0 9px}
+.assistant-item-list{border-top:1px solid #eef1eb;margin-top:7px;padding-top:4px}
+.assistant-remove{border:0;background:#f8eeeb;color:#9a493b;border-radius:7px;height:34px;width:34px;display:grid;place-items:center;margin-bottom:9px;cursor:pointer}
+.assistant-add-item,.assistant-cancel{border:1px solid #e2eadc!important;background:#f1f5ed!important;color:#46613f!important}
+.assistant-add-item{display:flex;align-items:center;gap:5px;border-radius:7px;padding:7px 9px;font:600 10px 'DM Sans';cursor:pointer}
+.assistant-review-actions{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid #edf0e9;padding-top:11px;margin-top:9px}
+.assistant-review-actions>button{padding:9px 11px}
+.assistant-review-actions>button.assistant-cancel{border:1px solid #e2eadc;background:#f1f5ed;color:#46613f}
+.assistant-answer>b{font:700 11px Manrope;color:#294b34}
+.assistant-khata-pending{display:flex;flex-direction:column;gap:3px;padding:9px 10px;background:#eef5e8;border-radius:7px;font-size:10px;color:#405d3e}
+.assistant-footnote{font-size:9px;line-height:1.5;color:#b5c8ba;margin:12px 0 0}
+@media(max-width:600px){.universal-command-card{padding:19px}.universal-command-heading h2{font-size:18px}.universal-command-footer{align-items:flex-start;flex-direction:column}.universal-command-footer>button{width:100%;justify-content:center}.assistant-fields-row{flex-wrap:wrap;gap:6px}.assistant-fields-row>label{min-width:calc(50% - 6px)}.assistant-fields-row>.assistant-remove{margin-left:auto}}

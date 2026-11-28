@@ -17,7 +17,7 @@ import {
   type Repayment,
 } from '../lib/api'
 import { getOrCreateConversationId, pendingCreditLabel } from '../lib/khataConversation.js'
-import { notifyDailySummaryUpdated, notifyInventoryUpdated } from '../lib/inventoryEvents'
+import { KHATA_UPDATED_EVENT, notifyDailySummaryUpdated, notifyInventoryUpdated } from '../lib/inventoryEvents'
 import './khata.css'
 
 const money = (value: string | number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(value || 0))
@@ -54,7 +54,12 @@ export function KhataSection() {
     if (conversation.pending) setReply(`Pending credit restored: ${pendingCreditLabel(conversation.pending)}. Continue with a correction, or confirm/cancel when ready.`)
   }, [conversationId])
 
-  useEffect(() => { refresh().catch((e: Error) => setError(e.message)) }, [refresh])
+  useEffect(() => {
+    const handleKhataUpdated = () => { refresh().catch((e: Error) => setError(e.message)) }
+    window.addEventListener(KHATA_UPDATED_EVENT, handleKhataUpdated)
+    refresh().catch((e: Error) => setError(e.message))
+    return () => window.removeEventListener(KHATA_UPDATED_EVENT, handleKhataUpdated)
+  }, [refresh])
 
   async function send(message: string) {
     const clean = message.trim()
