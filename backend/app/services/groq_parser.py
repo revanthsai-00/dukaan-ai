@@ -62,8 +62,9 @@ Allowed intents:
 - expense: shop operating expense not a supplier inventory purchase; capture amount, category (rent, utilities, wages, transport, other), and short description.
 - data_question: a question about this shop's recorded data, not a new transaction. Questions like
   "what is in stock?", "how much is owed to a supplier?", "what were today's expenses?",
-  "show recent sales", and "which products are low?" are data questions. Route questions about
-  any recorded feature to data_question rather than creating a transaction.
+  "show recent sales", "weekly sales report", "monthly shop summary", "yearly totals",
+  "expenses for the last 14 days", and "which products are low?" are data questions. Route
+  questions about any recorded feature to data_question rather than creating a transaction.
 - unknown: ambiguous, unsupported, or not a shop command.
 Never confuse a customer repayment with a supplier payment. Never classify stock bought from a named supplier as a generic expense or stock receipt. Supplier purchases must preserve each product's own quantity and unit cost. For a sale, payment_method may only be cash, upi, card, or other, and must be null if not explicitly stated. Match product and supplier names to the provided catalogs when a clear match exists, and use the exact catalog spelling. If key details are missing, retain the correct intent, set missing fields to null, and briefly state what the owner needs to supply in reply. Do not say that anything has been saved."""
         response = self.client.chat.completions.create(
@@ -175,15 +176,22 @@ requires a separate explicit confirmation after all details are complete."""
         if not self.client:
             raise RuntimeError("GROQ_API_KEY is not set. Add it to your environment to use AI shop-data questions.")
         system_prompt = """Classify a Dukaan AI shop-data question. Understand English, Telugu, and Roman Telugu.
-Return JSON only with keys intent, customer_name, product_name, and supplier_name. Supported intents are:
+Return JSON only with keys intent, customer_name, product_name, supplier_name, and period_days. Supported intents are:
 customer_balance (one customer's outstanding amount), customer_history (one customer's credits and repayments),
 total_outstanding (all customers' total outstanding), top_debtors (customers ordered by outstanding),
 recent_credits, recent_repayments, sales_today, inventory_status (all tracked stock quantities),
 low_stock_items (products at or below their configured restock thresholds), product_inventory
-(quantity and threshold for one named product), recent_sales, daily_summary (today's sales channels,
-Khata movements, expenses, supplier payments and supported profit estimate), expenses_today,
+(quantity and threshold for one named product), recent_sales, daily_summary (sales channels,
+Khata movements, expenses, supplier payments and supported profit estimate for a requested period), expenses_today,
 recent_expenses, supplier_balances, supplier_balance (one named supplier), supplier_history
 (one named supplier's purchases and payments), and unknown.
+For sales_today, daily_summary, expenses_today, or period-scoped recent_sales, set period_days to
+the requested trailing window in days, including today: today=1, this/last week=7, this/last
+month=30, this/last year=365, and "last N days"=N. Examples: "weekly sales report" means
+sales_today with period_days=7; "monthly shop summary" means daily_summary with period_days=30;
+"expenses for the last 14 days" means expenses_today with period_days=14. If no period is mentioned, leave period_days
+null (the application defaults summary questions to today). Only provide period_days for a
+time-scoped report; never interpret an amount or quantity as a date range.
 Extract customer_name only when the question is about one customer. Extract product_name for
 product_inventory or inventory_threshold; when a spoken product clearly matches the supplied
 inventory catalog, return the exact catalog spelling. Extract supplier_name for supplier_balance

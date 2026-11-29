@@ -407,6 +407,62 @@ class CreditConversationTests(unittest.TestCase):
         self.assertEqual(summary["supplier_payments"], Decimal("25.00"))
         self.assertEqual(summary["estimated_net_profit"], Decimal("3.00"))
 
+    def test_sales_and_expense_reports_use_requested_trailing_day_window(self):
+        business_timezone = ZoneInfo("Asia/Kolkata")
+        today = datetime.now(business_timezone).date()
+        amounts = [Decimal("10"), Decimal("20"), Decimal("30"), Decimal("40")]
+        for days_ago, amount in zip((0, 6, 7, 13), amounts):
+            entry_date = today - timedelta(days=days_ago)
+            created_at = datetime(
+                entry_date.year,
+                entry_date.month,
+                entry_date.day,
+                12,
+                tzinfo=business_timezone,
+            ).astimezone(timezone.utc)
+            self.db.add_all([
+                Sale(
+                    product_name="test goods",
+                    quantity=Decimal("1"),
+                    unit_price=amount,
+                    total_amount=amount,
+                    payment_method="cash",
+                    source_text="test sale",
+                    created_at=created_at,
+                ),
+                Expense(
+                    amount=amount,
+                    category="other",
+                    description="test expense",
+                    expense_date=entry_date,
+                    created_at=created_at,
+                ),
+            ])
+        self.db.commit()
+
+        weekly_sales = answer_data_question(
+            self.db,
+            "Show weekly sales",
+            FakeGroqParser([DataQueryParseResult(intent="sales_today", period_days=7)]),
+        )
+        weekly_expenses = answer_data_question(
+            self.db,
+            "Show expenses for the last 7 days",
+            FakeGroqParser([DataQueryParseResult(intent="expenses_today", period_days=7)]),
+        )
+        custom_summary = answer_data_question(
+            self.db,
+            "Show the last 14 days",
+            FakeGroqParser([DataQueryParseResult(intent="daily_summary", period_days=14)]),
+        )
+
+        self.assertEqual(weekly_sales["rows"][0]["sales_total"], Decimal("30.00"))
+        self.assertEqual(weekly_sales["rows"][0]["period_days"], 7)
+        self.assertEqual(sum((row["amount"] for row in weekly_expenses["rows"]), Decimal("0")), Decimal("30.00"))
+        self.assertEqual(custom_summary["rows"][0]["sales_total"], Decimal("100.00"))
+        self.assertEqual(custom_summary["rows"][0]["expenses_total"], Decimal("100.00"))
+        self.assertEqual(custom_summary["rows"][0]["period_days"], 14)
+
     def test_expense_query_returns_today_expense_rows(self):
         self.db.add(Expense(
             amount=Decimal("120"),

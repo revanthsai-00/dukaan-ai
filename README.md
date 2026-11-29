@@ -77,7 +77,7 @@ Open http://localhost:5173. Vite proxies `/api` requests to the local FastAPI se
 - `GET /api/khata/customers` and `GET /api/khata/customers/{customer_id}`
 - `GET /api/khata/due` — outstanding credit due within seven days, with repayments allocated oldest-credit-first
 - `POST /api/khata/customers/{customer_id}/reminded` — record that the shop owner followed up
-- `POST /api/khata/query` — answer read-only questions about inventory and low-stock alerts, sales and daily totals, expenses, supplier balances/history, and customer Khata
+- `POST /api/khata/query` — answer read-only questions about inventory and low-stock alerts, sales and daily totals, expenses, supplier balances/history, and customer Khata. Sales/expense summaries support trailing weekly (7-day), monthly (30-day), yearly (365-day), and custom day windows, including today.
 - `GET /api/khata/credits` and `GET /api/khata/repayments`
 
 The daily summary uses the `Asia/Kolkata` business day. Historical sales without a recorded payment method remain unclassified; they are not assumed to be cash. Profit is estimated using weighted-average recorded supplier costs; it is withheld when a product sold that day has no recorded purchase cost.

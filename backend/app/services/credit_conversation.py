@@ -616,12 +616,14 @@ def answer_data_question(db: Session, question: str, parser: GroqParser) -> dict
         }
     if intent in {"sales_today", "recent_sales", "daily_summary"}:
         report_date = datetime.now(BUSINESS_TIMEZONE).date()
-        start_local = datetime.combine(report_date, time.min, tzinfo=BUSINESS_TIMEZONE)
-        end_local = start_local + timedelta(days=1)
+        period_days = parsed.period_days or 1
+        period_start_date = report_date - timedelta(days=period_days - 1)
+        start_local = datetime.combine(period_start_date, time.min, tzinfo=BUSINESS_TIMEZONE)
+        end_local = datetime.combine(report_date + timedelta(days=1), time.min, tzinfo=BUSINESS_TIMEZONE)
         start = start_local.astimezone(timezone.utc)
         end = end_local.astimezone(timezone.utc)
         sales_query = select(Sale).order_by(Sale.created_at.desc())
-        if intent != "recent_sales":
+        if intent != "recent_sales" or parsed.period_days is not None:
             sales_query = sales_query.where(Sale.created_at >= start, Sale.created_at < end)
         if intent == "recent_sales":
             sales_query = sales_query.limit(10)
@@ -636,7 +638,15 @@ def answer_data_question(db: Session, question: str, parser: GroqParser) -> dict
                 "created_at": sale.created_at,
             } for sale in sales[:10]]
             return {
-                "answer": "Here are the latest recorded sales." if rows else "No sales are recorded yet.",
+                "answer": (
+                    f"Here are the latest sales from the last {period_days} days."
+                    if rows and period_days > 1
+                    else "Here are the latest recorded sales."
+                    if rows
+                    else f"No sales are recorded in the last {period_days} days."
+                    if parsed.period_days is not None and period_days > 1
+                    else "No sales are recorded yet."
+                ),
                 "rows": rows,
             }
 
@@ -655,7 +665,10 @@ def answer_data_question(db: Session, question: str, parser: GroqParser) -> dict
         )
         expense_total = db.scalar(
             select(func.coalesce(func.sum(Expense.amount), 0))
-            .where(Expense.expense_date == report_date)
+            .where(
+                Expense.expense_date >= period_start_date,
+                Expense.expense_date <= report_date,
+            )
         )
         supplier_purchase_paid = db.scalar(
             select(func.coalesce(func.sum(SupplierPurchase.amount_paid), 0))
@@ -711,6 +724,9 @@ def answer_data_question(db: Session, question: str, parser: GroqParser) -> dict
         expenses_value = Decimal(expense_total or 0)
         summary_row = {
             "business_date": report_date,
+            "period_start": period_start_date,
+            "period_end": report_date,
+            "period_days": period_days,
             "sales_total": sales_total,
             "transactions": len(sales),
             "cash_sales": channel_totals["cash"],
@@ -730,25 +746,42 @@ def answer_data_question(db: Session, question: str, parser: GroqParser) -> dict
             "net_after_recorded_outflows": sales_total + Decimal(repayment_total or 0) - expenses_value - supplier_paid,
         }
         if intent == "sales_today":
+            period_description = "today" if period_days == 1 else f"the last {period_days} days"
             return {
-                "answer": f"Today's recorded sales are ₹{sales_total} across {len(sales)} transactions.",
-                "rows": [{"today_sales": sales_total, "transactions": len(sales)}],
+                "answer": f"Recorded sales for {period_description} are ₹{sales_total} across {len(sales)} transactions.",
+                "rows": [{
+                    "period_start": period_start_date,
+                    "period_end": report_date,
+                    "period_days": period_days,
+                    "sales_total": sales_total,
+                    "transactions": len(sales),
+                }],
             }
+        period_description = (
+            f"today ({report_date})"
+            if period_days == 1
+            else f"the last {period_days} days ({period_start_date} to {report_date})"
+        )
         answer = (
-            f"Today's sales are ₹{sales_total}; expenses ₹{expenses_value}; supplier payments ₹{supplier_paid}. "
+            f"For {period_description}, sales are ₹{sales_total}; expenses ₹{expenses_value}; supplier payments ₹{supplier_paid}. "
             f"Estimated net profit is ₹{summary_row['estimated_net_profit']}."
             if summary_row["estimated_net_profit"] is not None
-            else f"Today's sales are ₹{sales_total}; expenses ₹{expenses_value}; supplier payments ₹{supplier_paid}. "
-            f"Profit is unavailable because ₹{summary_row['unpriced_revenue']} of today's sales or credit has no recorded supplier cost."
+            else f"For {period_description}, sales are ₹{sales_total}; expenses ₹{expenses_value}; supplier payments ₹{supplier_paid}. "
+            f"Profit is unavailable because ₹{summary_row['unpriced_revenue']} of this period's sales or credit has no recorded supplier cost."
         )
         return {"answer": answer, "rows": [summary_row]}
     if intent in {"expenses_today", "recent_expenses"}:
         report_date = datetime.now(BUSINESS_TIMEZONE).date()
+        period_days = parsed.period_days or 1
+        period_start_date = report_date - timedelta(days=period_days - 1)
         expense_query = select(Expense)
-        if intent == "expenses_today":
-            expense_query = expense_query.where(Expense.expense_date == report_date)
+        if intent == "expenses_today" or parsed.period_days is not None:
+            expense_query = expense_query.where(
+                Expense.expense_date >= period_start_date,
+                Expense.expense_date <= report_date,
+            )
         expense_query = expense_query.order_by(Expense.created_at.desc())
-        if intent == "recent_expenses":
+        if intent == "recent_expenses" and parsed.period_days is None:
             expense_query = expense_query.limit(10)
         expenses = db.scalars(expense_query).all()
         rows = [{
@@ -761,8 +794,12 @@ def answer_data_question(db: Session, question: str, parser: GroqParser) -> dict
         total = sum((Decimal(expense.amount) for expense in expenses), Decimal("0"))
         if not rows:
             answer = "No expenses found for that period."
+        elif parsed.period_days is not None and period_days > 1:
+            answer = f"Recorded expenses for the last {period_days} days total ₹{total}."
         elif intent == "expenses_today":
-            answer = f"Today's recorded expenses total ₹{total}."
+            answer = (
+                f"Today's recorded expenses total ₹{total}."
+            )
         else:
             answer = f"The latest {len(rows)} recorded expenses total ₹{total}."
         return {"answer": answer, "rows": rows}

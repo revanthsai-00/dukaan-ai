@@ -309,7 +309,7 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
         maxLength={2000}
         value={text}
         onChange={event => setText(event.target.value)}
-        placeholder={'Try: “Sold 4 rice bags at 60 each, UPI” · “How much rice is left?”\n“Received 20 milk packets” · “Paid 500 to Ramesh” · “Electricity bill 1200”'}
+        placeholder={'Try: “Sold 4 rice bags at 60 each, UPI” · “How much rice is left?”\n“Weekly sales report” · “Monthly shop summary” · “Sales for last 14 days”'}
         rows={3}
       />
       <div className="universal-command-footer">

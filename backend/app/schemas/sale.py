@@ -265,6 +265,7 @@ class DataQueryParseResult(BaseModel):
     customer_name: str | None = None
     product_name: str | None = None
     supplier_name: str | None = None
+    period_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 class DataQueryOut(BaseModel):

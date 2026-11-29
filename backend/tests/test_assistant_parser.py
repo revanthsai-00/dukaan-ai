@@ -11,6 +11,7 @@ from app.db.session import Base
 from app.models.inventory import InventoryItem
 from app.models.supplier import Supplier
 from app.schemas.assistant import AssistantCommandInput, AssistantCommandOut, AssistantStockReceiptInput
+from app.schemas.sale import DataQueryParseResult
 from app.services.groq_parser import GroqParser
 from app.api.routes import parse_assistant_command, receive_reviewed_inventory
 
@@ -97,6 +98,16 @@ class AssistantParserTests(unittest.TestCase):
 
         self.assertEqual(result.intent, "inventory_threshold")
         self.assertEqual(result.low_stock_threshold, Decimal("25"))
+
+    def test_data_query_parser_accepts_requested_period_days(self):
+        parser, _ = self.make_parser({
+            "intent": "daily_summary",
+            "period_days": 30,
+        })
+
+        result = parser.parse_data_query("Monthly shop summary")
+
+        self.assertEqual(result, DataQueryParseResult(intent="daily_summary", period_days=30))
 
 
 class AssistantRouteTests(unittest.TestCase):
