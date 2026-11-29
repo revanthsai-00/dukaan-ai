@@ -78,6 +78,8 @@ function numberIs(value: string, predicate: (number: number) => boolean) {
 export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: () => Promise<void> }) {
   const [conversationId] = useState(() => getOrCreateConversationId(window.localStorage))
   const [text, setText] = useState('')
+  const [reportPeriod, setReportPeriod] = useState('7')
+  const [customReportDays, setCustomReportDays] = useState('14')
   const [draft, setDraft] = useState<ReviewDraft | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -108,9 +110,7 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
     window.dispatchEvent(new Event(KHATA_UPDATED_EVENT))
   }
 
-  async function interpretCommand(event: React.FormEvent) {
-    event.preventDefault()
-    const commandText = text.trim()
+  async function processCommand(commandText: string) {
     if (!commandText || busy) return
     setBusy(true)
     setError('')
@@ -138,6 +138,21 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
     } finally {
       setBusy(false)
     }
+  }
+
+  function interpretCommand(event: React.FormEvent) {
+    event.preventDefault()
+    void processCommand(text.trim())
+  }
+
+  function requestShopReport() {
+    const days = reportPeriod === 'custom' ? Number(customReportDays) : Number(reportPeriod)
+    if (!Number.isInteger(days) || days < 1 || days > 3650 || busy) return
+    void processCommand(
+      days === 1
+        ? "Give me today's shop summary"
+        : `Give me a shop summary for the last ${days} days`,
+    )
   }
 
   async function confirmKhata() {
@@ -303,6 +318,45 @@ export function UniversalCommandSection({ onSaleRecorded }: { onSaleRecorded: ()
       <div className="universal-command-icon"><AudioLines size={23}/></div>
     </div>
     <form onSubmit={interpretCommand}>
+      <div className="report-period-picker">
+        <div className="report-period-controls">
+          <label htmlFor="shop-report-period">Report period</label>
+          <select
+            id="shop-report-period"
+            value={reportPeriod}
+            onChange={event => setReportPeriod(event.target.value)}
+            disabled={busy}
+          >
+            <option value="1">Today</option>
+            <option value="7">Last 7 days (weekly)</option>
+            <option value="30">Last 30 days (monthly)</option>
+            <option value="365">Last 365 days (yearly)</option>
+            <option value="custom">Custom number of days</option>
+          </select>
+          {reportPeriod === 'custom' && <>
+            <label className="sr-only" htmlFor="custom-shop-report-days">Custom number of days</label>
+            <input
+              id="custom-shop-report-days"
+              type="number"
+              min="1"
+              max="3650"
+              step="1"
+              value={customReportDays}
+              onChange={event => setCustomReportDays(event.target.value)}
+              aria-label="Custom number of days"
+              disabled={busy}
+            />
+          </>}
+        </div>
+        <button
+          type="button"
+          className="report-period-button"
+          onClick={requestShopReport}
+          disabled={busy || (reportPeriod === 'custom' && (!Number.isInteger(Number(customReportDays)) || Number(customReportDays) < 1 || Number(customReportDays) > 3650))}
+        >
+          {busy ? 'Loading…' : 'Get shop report'}
+        </button>
+      </div>
       <label className="sr-only" htmlFor="universal-shop-command">Describe what happened in your shop</label>
       <textarea
         id="universal-shop-command"
