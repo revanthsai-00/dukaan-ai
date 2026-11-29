@@ -5,10 +5,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from sqlalchemy import text
 from app.core.config import settings
+from app.core.security import ApiProtectionMiddleware
 from app.db.session import Base, engine
 from app.models import CreditConversation, CreditRepayment, CreditTransaction, CreditTransactionItem, Customer, Expense, Sale, Supplier, SupplierPayment, SupplierPurchase, SupplierPurchaseItem  # noqa: F401 - register model metadata
 from app.models.inventory import InventoryItem  # noqa: F401 - register model metadata
 from app.api.routes import router
+
+if settings.app_environment.casefold() == "production" and (
+    len(settings.api_access_token) < 32
+    or settings.api_access_token.strip() != settings.api_access_token
+):
+    raise RuntimeError(
+        "API_ACCESS_TOKEN must contain at least 32 characters in production. "
+        "Set a unique secret before starting the API."
+    )
 
 Base.metadata.create_all(bind=engine)  # MVP only; replace with Alembic migrations before production.
 if engine.dialect.name == "postgresql":
@@ -32,6 +42,10 @@ if engine.dialect.name == "postgresql":
             "WHERE due_date IS NULL"
         ))
 app = FastAPI(title="Dukaan AI API", version="0.2.0")
+app.add_middleware(
+    ApiProtectionMiddleware,
+    access_token=settings.api_access_token,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],

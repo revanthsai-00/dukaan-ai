@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.db.session import get_db
 from app.models.inventory import InventoryItem
 from app.models.expense import Expense
@@ -11,7 +12,7 @@ from app.models.sale import Sale
 from app.models.credit import CreditRepayment, CreditTransaction, CreditTransactionItem, Customer
 from app.models.supplier import Supplier, SupplierPayment, SupplierPurchase, SupplierPurchaseItem
 from app.schemas.assistant import AssistantCommandInput, AssistantCommandOut, AssistantStockReceiptInput
-from app.schemas.sale import CreditConversationInput, CreditConversationOut, CreditOut, CustomerBalanceOut, CustomerDueReminderOut, CustomerKhataOut, CustomerReminderMarkedOut, DailySummaryOut, DataQueryInput, DataQueryOut, ExpenseInput, ExpenseOut, InventoryItemOut, InventoryReceiptInput, InventoryReceiptOut, InventoryThresholdUpdate, RepaymentOut, SaleCreate, SaleOut, SupplierLedgerEntryOut, SupplierOut, SupplierPaymentInput, SupplierPaymentOut, SupplierPurchaseInput, SupplierPurchaseOut, VoiceSaleInput
+from app.schemas.sale import CreditConversationInput, CreditConversationOut, CreditOut, CustomerBalanceOut, CustomerDueReminderOut, CustomerKhataOut, CustomerReminderMarkedOut, DailySummaryOut, DataQueryInput, DataQueryOut, ExpenseInput, ExpenseOut, InventoryItemOut, InventoryReceiptInput, InventoryReceiptOut, InventoryReceiptReviewOut, InventoryThresholdUpdate, RepaymentOut, SaleCreate, SaleOut, SupplierLedgerEntryOut, SupplierOut, SupplierPaymentInput, SupplierPaymentOut, SupplierPurchaseInput, SupplierPurchaseOut, VoiceSaleInput, VoiceSaleReviewOut
 from app.services.groq_parser import GroqParser
 from app.services.credit_conversation import answer_data_question, customer_balances, customer_due_reminders, customer_history, get_credit_conversation, process_credit_message
 from app.services.inventory import InventoryError, deduct_stock, normalize_product_name, receive_stock_batch
@@ -30,6 +31,10 @@ def _business_day_bounds(report_date: date) -> tuple[datetime, datetime]:
 @router.get("/health")
 def health():
     return {"status": "ok", "service": "dukaan-ai-api"}
+
+@router.get("/auth/status")
+def auth_status():
+    return {"required": bool(settings.api_access_token)}
 
 
 @router.post("/assistant/command", response_model=AssistantCommandOut)
@@ -233,7 +238,7 @@ def update_inventory_threshold(
     return item
 
 
-@router.post("/inventory/receive", response_model=InventoryReceiptOut)
+@router.post("/inventory/receive", response_model=InventoryReceiptReviewOut)
 def receive_inventory(payload: InventoryReceiptInput, db: Session = Depends(get_db)):
     text = payload.text.strip()
     if not text:
@@ -257,11 +262,13 @@ def receive_inventory(payload: InventoryReceiptInput, db: Session = Depends(get_
         raise HTTPException(status_code=422, detail="A single stock receipt can contain at most 100 products.")
     if any(not name.strip() or quantity <= 0 or quantity > Decimal("999999999") for name, quantity in entries):
         raise HTTPException(status_code=422, detail="Each product needs a name and a positive quantity within the supported range.")
-    try:
-        return {"items": receive_stock_batch(db, entries)}
-    except InventoryError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {
+        "items": [
+            {"product_name": name.strip(), "quantity": quantity}
+            for name, quantity in entries
+        ],
+        "reply": parsed.reply,
+    }
 
 
 @router.post("/inventory/receive/reviewed", response_model=InventoryReceiptOut)
@@ -454,7 +461,7 @@ def supplier_ledger(supplier_id: int, db: Session = Depends(get_db)):
     return ledger
 
 
-@router.post("/sales/voice", response_model=SaleOut)
+@router.post("/sales/voice", response_model=VoiceSaleReviewOut)
 def create_sale_from_text(payload: VoiceSaleInput, db: Session = Depends(get_db)):
     text = payload.text.strip()
     if not text:
@@ -466,28 +473,17 @@ def create_sale_from_text(payload: VoiceSaleInput, db: Session = Depends(get_db)
         parsed = parser.parse(text, inventory_products=inventory_products)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    if parsed.intent != "sale":
-        raise HTTPException(status_code=422, detail=parsed.reply or "Please describe a sale.")
-    if not parsed.product_name or parsed.quantity is None or parsed.unit_price is None:
-        raise HTTPException(status_code=422, detail=parsed.reply or "Please include product, quantity and unit price.")
-    if parsed.quantity <= 0 or parsed.unit_price < 0:
-        raise HTTPException(status_code=422, detail="Quantity must be positive and price cannot be negative.")
-    total = (parsed.quantity * parsed.unit_price).quantize(Decimal("0.01"))
-    try:
-        deduct_stock(db, parsed.product_name.strip(), parsed.quantity)
-        sale = Sale(
-            product_name=parsed.product_name.strip(), quantity=parsed.quantity,
-            unit_price=parsed.unit_price, total_amount=total,
-            payment_method=payload.payment_method, source_text=text,
-        )
-        db.add(sale)
-        db.commit()
-        db.refresh(sale)
-        return sale
-    except InventoryError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {
+        "intent": parsed.intent,
+        "product_name": parsed.product_name,
+        "quantity": parsed.quantity,
+        "unit_price": parsed.unit_price,
+        "payment_method": payload.payment_method,
+        "source_text": text,
+        "reply": parsed.reply,
+    }
 
+@router.post("/sales/voice/confirm", response_model=SaleOut)
 @router.post("/sales/manual", response_model=SaleOut)
 def create_sale(payload: SaleCreate, db: Session = Depends(get_db)):
     total = (payload.quantity * payload.unit_price).quantize(Decimal("0.01"))

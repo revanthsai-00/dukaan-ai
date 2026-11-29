@@ -116,8 +116,18 @@ class InventoryTests(unittest.TestCase):
         app.dependency_overrides[get_db] = override_get_db
         client = TestClient(app)
         with patch("app.api.routes.parser", FakeParser()):
-            received = client.post("/api/inventory/receive", json={"text": "Received 10 rice bags"})
-            received_multiple = client.post("/api/inventory/receive", json={"text": "Received rice bags and oil tins"})
+            received_preview = client.post("/api/inventory/receive", json={"text": "Received 10 rice bags"})
+            received_multiple_preview = client.post("/api/inventory/receive", json={"text": "Received rice bags and oil tins"})
+            with self.Session() as db:
+                self.assertEqual(db.scalars(select(InventoryItem)).all(), [])
+            received = client.post(
+                "/api/inventory/receive/reviewed",
+                json={"items": received_preview.json()["items"]},
+            )
+            received_multiple = client.post(
+                "/api/inventory/receive/reviewed",
+                json={"items": received_multiple_preview.json()["items"]},
+            )
             updated_threshold = client.patch(
                 f"/api/inventory/{received.json()['items'][0]['id']}/threshold",
                 json={"low_stock_threshold": "15"},
@@ -130,12 +140,41 @@ class InventoryTests(unittest.TestCase):
                 "/api/inventory/999/threshold",
                 json={"low_stock_threshold": "15"},
             )
-            sold = client.post("/api/sales/voice", json={"text": "Sold 3 rice bags at 20 rupees each", "payment_method": "cash"})
-            sold_upi = client.post("/api/sales/voice", json={"text": "Sold 2 rice bags at 20 rupees each", "payment_method": "upi"})
-            rejected = client.post("/api/sales/voice", json={"text": "Sold 18 rice bags at 20 rupees each", "payment_method": "cash"})
+            sold_preview = client.post("/api/sales/voice", json={"text": "Sold 3 rice bags at 20 rupees each", "payment_method": "cash"})
+            sold_upi_preview = client.post("/api/sales/voice", json={"text": "Sold 2 rice bags at 20 rupees each", "payment_method": "upi"})
+            rejected_preview = client.post("/api/sales/voice", json={"text": "Sold 18 rice bags at 20 rupees each", "payment_method": "cash"})
+            with self.Session() as db:
+                self.assertEqual(db.scalars(select(Sale)).all(), [])
+                rice_before_confirmation = db.scalar(
+                    select(InventoryItem).where(InventoryItem.normalized_name == "rice bags")
+                )
+                self.assertEqual(rice_before_confirmation.quantity_on_hand, Decimal("20.000"))
+            sold = client.post("/api/sales/voice/confirm", json={
+                "product_name": sold_preview.json()["product_name"],
+                "quantity": sold_preview.json()["quantity"],
+                "unit_price": sold_preview.json()["unit_price"],
+                "payment_method": sold_preview.json()["payment_method"],
+                "source_text": sold_preview.json()["source_text"],
+            })
+            sold_upi = client.post("/api/sales/voice/confirm", json={
+                "product_name": sold_upi_preview.json()["product_name"],
+                "quantity": sold_upi_preview.json()["quantity"],
+                "unit_price": sold_upi_preview.json()["unit_price"],
+                "payment_method": sold_upi_preview.json()["payment_method"],
+                "source_text": sold_upi_preview.json()["source_text"],
+            })
+            rejected = client.post("/api/sales/voice/confirm", json={
+                "product_name": rejected_preview.json()["product_name"],
+                "quantity": rejected_preview.json()["quantity"],
+                "unit_price": rejected_preview.json()["unit_price"],
+                "payment_method": rejected_preview.json()["payment_method"],
+                "source_text": rejected_preview.json()["source_text"],
+            })
             missing_payment_method = client.post("/api/sales/voice", json={"text": "Sold 1 rice bag at 20 rupees"})
 
         self.assertEqual(received.status_code, 200)
+        self.assertEqual(received_preview.status_code, 200)
+        self.assertEqual(received_preview.json()["items"][0]["product_name"], "Rice Bags")
         self.assertEqual(received.json()["items"][0]["quantity_on_hand"], "10.000")
         self.assertEqual(received.json()["items"][0]["low_stock_threshold"], "50.000")
         self.assertEqual(received_multiple.status_code, 200)
@@ -144,6 +183,8 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(updated_threshold.json()["low_stock_threshold"], "15.000")
         self.assertEqual(invalid_threshold.status_code, 422)
         self.assertEqual(missing_item.status_code, 404)
+        self.assertEqual(sold_preview.status_code, 200)
+        self.assertEqual(sold_preview.json()["intent"], "sale")
         self.assertEqual(sold.status_code, 200)
         self.assertEqual(sold_upi.status_code, 200)
         self.assertEqual(sold.json()["payment_method"], "cash")
@@ -210,11 +251,19 @@ class InventoryTests(unittest.TestCase):
         app.dependency_overrides[get_db] = override_get_db
         client = TestClient(app)
         with patch("app.api.routes.parser", FakeParser()):
-            response = client.post(
+            preview = client.post(
                 "/api/sales/voice",
                 json={"text": "ధనియా 2 కిలోలు 20 రూపాయలకు అమ్మాను", "payment_method": "cash"},
             )
+            response = client.post("/api/sales/voice/confirm", json={
+                "product_name": preview.json()["product_name"],
+                "quantity": preview.json()["quantity"],
+                "unit_price": preview.json()["unit_price"],
+                "payment_method": preview.json()["payment_method"],
+                "source_text": preview.json()["source_text"],
+            })
 
+        self.assertEqual(preview.status_code, 200)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["product_name"], "Dhania")
         with self.Session() as db:

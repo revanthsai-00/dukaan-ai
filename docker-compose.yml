@@ -24,6 +24,8 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-dukaan}:${POSTGRES_PASSWORD:-dukaan_local_password}@postgres:5432/${POSTGRES_DB:-dukaan}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      API_ACCESS_TOKEN: ${API_ACCESS_TOKEN:-}
+      APP_ENVIRONMENT: ${APP_ENVIRONMENT:-development}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
     ports:
       - "8000:8000"

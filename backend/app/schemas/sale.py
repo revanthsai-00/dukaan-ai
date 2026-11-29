@@ -14,6 +14,15 @@ class VoiceSaleInput(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     payment_method: Literal["cash", "upi", "card", "other"]
 
+class VoiceSaleReviewOut(BaseModel):
+    intent: str
+    product_name: str | None = None
+    quantity: Decimal | None = None
+    unit_price: Decimal | None = None
+    payment_method: Literal["cash", "upi", "card", "other"]
+    source_text: str
+    reply: str = ""
+
 class SaleOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -83,7 +92,7 @@ class InventoryReceiptParseResult(BaseModel):
 
 class InventoryReceiptItem(BaseModel):
     product_name: str = Field(min_length=1, max_length=160)
-    quantity: Decimal = Field(gt=0)
+    quantity: Decimal = Field(gt=0, le=999999999)
 
 
 class InventoryReceiptInput(BaseModel):
@@ -105,6 +114,11 @@ class InventoryThresholdUpdate(BaseModel):
 
 class InventoryReceiptOut(BaseModel):
     items: list[InventoryItemOut]
+
+
+class InventoryReceiptReviewOut(BaseModel):
+    items: list[InventoryReceiptItem]
+    reply: str = ""
 
 
 class SupplierPurchaseItemInput(BaseModel):

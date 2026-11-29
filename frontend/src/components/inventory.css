@@ -8,6 +8,16 @@
 .inventory-receive button:disabled{opacity:.45;cursor:not-allowed}
 .inventory-examples{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
 .inventory-examples button{border:1px solid #e4ebdf;border-radius:20px;padding:6px 9px;background:#f6f8f3;color:#62745f;font:10px 'DM Sans';cursor:pointer}
+.inventory-review{margin-top:12px;padding:13px;border:1px solid #dfe8d9;border-radius:10px;background:#f8faf6;color:#34483a}
+.inventory-review h3{margin:0 0 4px;font:700 13px Manrope;color:#264630}
+.inventory-review>p{margin:0 0 9px;color:#78857b;font-size:10px;line-height:1.5}
+.inventory-review ul{list-style:none;padding:0;margin:0}
+.inventory-review li{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #e8ede4;padding:8px 2px;font-size:11px}
+.inventory-review li span{font-weight:700}
+.inventory-review-actions{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid #e8ede4;padding-top:10px;margin-top:5px}
+.inventory-review-actions button{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:7px;padding:8px 10px;background:#234b36;color:#fff;font:600 10px 'DM Sans';cursor:pointer}
+.inventory-review-actions button.inventory-review-cancel{border:1px solid #e2eadc;background:#f1f5ed;color:#46613f}
+.inventory-review-actions button:disabled{opacity:.5;cursor:not-allowed}
 .inventory-low-stock{display:flex;align-items:center;gap:8px;margin-top:12px;border:1px solid #f0d7a1;border-radius:8px;padding:9px 11px;background:#fff8e9;color:#79541b;font-size:11px;line-height:1.5}
 .inventory-low-stock svg{flex:none;color:#b57916}
 .inventory-product{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

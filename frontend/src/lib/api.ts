@@ -1,10 +1,12 @@
 const API = import.meta.env.VITE_API_BASE_URL ?? ''
+const ACCESS_TOKEN_KEY = 'dukaan-shop-access-token'
 export type Sale = { id: number; product_name: string; quantity: string; unit_price: string; total_amount: string; payment_method: string | null; source_text: string; created_at: string }
 export type Summary = { today_sales: string; transactions: number; currency: string }
 export type DailySummary = { business_date: string; period_start: string; period_end: string; period_days: number; sales_total: string; transactions: number; cash_sales: string; upi_sales: string; card_sales: string; other_sales: string; unclassified_sales: string; credits_given: string; repayments_received: string; expenses_total: string; supplier_payments: string; cost_of_goods_sold: string; estimated_gross_profit: string | null; estimated_net_profit: string | null; cost_data_complete: boolean; unpriced_revenue: string; net_after_recorded_outflows: string }
 export type Expense = { id: number; amount: string; category: string; description: string; expense_date: string; created_at: string }
 export type InventoryItem = { id: number; product_name: string; quantity_on_hand: string; low_stock_threshold: string; updated_at: string }
 export type InventoryReceipt = { items: InventoryItem[] }
+export type InventoryReceiptDraft = { items: Array<{ product_name: string; quantity: string }>; reply: string }
 export type Supplier = { id: number; name: string; total_purchased: string; outstanding: string; purchases: number }
 export type SupplierPurchaseItemInput = { product_name: string; quantity: string; unit_cost: string }
 export type SupplierPurchaseInput = { supplier_name: string; items: SupplierPurchaseItemInput[]; amount_paid: string }
@@ -22,12 +24,31 @@ export type CustomerKhata = { customer_id: number; customer_name: string; outsta
 export type CreditPending = { transaction_type?: 'credit' | 'repayment'; customer_name?: string | null; amount?: string | null; product_name?: string | null; quantity?: string | null; unit_price?: string | null; items?: CreditItem[] | null; source_text?: string }
 export type CreditConversation = { conversation_id: string; status: string; reply: string; pending: CreditPending | null; credit: Credit | null; repayment: Repayment | null }
 export type DataQuery = { answer: string; rows: Array<Record<string, string | number | null>> }
+export type VoiceSaleReview = { intent: string; product_name: string | null; quantity: string | null; unit_price: string | null; payment_method: 'cash' | 'upi' | 'card' | 'other'; source_text: string; reply: string }
+
+export const getApiAccessToken = () => typeof window === 'undefined' ? '' : window.sessionStorage.getItem(ACCESS_TOKEN_KEY) ?? ''
+export const setApiAccessToken = (token: string) => {
+  if (typeof window !== 'undefined') {
+    if (token) window.sessionStorage.setItem(ACCESS_TOKEN_KEY, token)
+    else window.sessionStorage.removeItem(ACCESS_TOKEN_KEY)
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API}${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } })
+  const token = getApiAccessToken()
+  const response = await fetch(`${API}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...init?.headers,
+    },
+  })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`)
   return data as T
 }
+export const getAuthStatus = () => request<{ required: boolean }>('/api/auth/status')
 export const getSummary = () => request<Summary>('/api/summary')
 export const getDailySummary = (periodDays = 1) => request<DailySummary>(`/api/daily-summary?period_days=${periodDays}`)
 export const getExpenses = () => request<Expense[]>('/api/expenses')
@@ -35,11 +56,12 @@ export const addExpense = (expense: { amount: string; category: string; descript
 export const parseAssistantCommand = (text: string) => request<AssistantCommand>('/api/assistant/command', { method: 'POST', body: JSON.stringify({ text }) })
 export const queryShopData = (question: string) => request<DataQuery>('/api/khata/query', { method: 'POST', body: JSON.stringify({ question }) })
 export const getSales = () => request<Sale[]>('/api/sales')
-export const addSaleFromText = (text: string, payment_method: string) => request<Sale>('/api/sales/voice', { method: 'POST', body: JSON.stringify({ text, payment_method }) })
+export const addSaleFromText = (text: string, payment_method: 'cash' | 'upi' | 'card' | 'other') => request<VoiceSaleReview>('/api/sales/voice', { method: 'POST', body: JSON.stringify({ text, payment_method }) })
+export const confirmVoiceSale = (sale: { product_name: string; quantity: string; unit_price: string; payment_method: 'cash' | 'upi' | 'card' | 'other'; source_text: string }) => request<Sale>('/api/sales/voice/confirm', { method: 'POST', body: JSON.stringify(sale) })
 export const addManualSale = (sale: { product_name: string; quantity: string; unit_price: string; payment_method: 'cash' | 'upi' | 'card' | 'other'; source_text: string }) => request<Sale>('/api/sales/manual', { method: 'POST', body: JSON.stringify(sale) })
 export const getInventory = () => request<InventoryItem[]>('/api/inventory')
 export const updateInventoryThreshold = (itemId: number, low_stock_threshold: string) => request<InventoryItem>(`/api/inventory/${itemId}/threshold`, { method: 'PATCH', body: JSON.stringify({ low_stock_threshold }) })
-export const receiveInventory = (text: string) => request<InventoryReceipt>('/api/inventory/receive', { method: 'POST', body: JSON.stringify({ text }) })
+export const receiveInventory = (text: string) => request<InventoryReceiptDraft>('/api/inventory/receive', { method: 'POST', body: JSON.stringify({ text }) })
 export const receiveReviewedInventory = (items: AssistantItem[]) => request<InventoryReceipt>('/api/inventory/receive/reviewed', { method: 'POST', body: JSON.stringify({ items }) })
 export const getSuppliers = () => request<Supplier[]>('/api/suppliers')
 export const getSupplierLedger = (supplierId: number) => request<SupplierLedgerEntry[]>(`/api/suppliers/${supplierId}/ledger`)

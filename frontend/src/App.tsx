@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowUpRight, IndianRupee, Mic, Package, RefreshCw, Store } from 'lucide-react'
-import { getSales, getSummary, type Sale, type Summary } from './lib/api'
+import { ArrowUpRight, IndianRupee, KeyRound, Mic, Package, RefreshCw, Store } from 'lucide-react'
+import { getApiAccessToken, getAuthStatus, getSales, getSummary, setApiAccessToken, type Sale, type Summary } from './lib/api'
 import { StatCard } from './components/StatCard'
 import { DailySummarySection } from './components/DailySummarySection'
 import { InventorySection } from './components/InventorySection'
@@ -16,17 +16,95 @@ export default function App() {
   const [summary, setSummary] = useState<Summary>({ today_sales: '0', transactions: 0, currency: 'INR' })
   const [sales, setSales] = useState<Sale[]>([])
   const [error, setError] = useState('')
+  const [authenticationRequired, setAuthenticationRequired] = useState(false)
+  const [authenticated, setAuthenticated] = useState(false)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [accessTokenInput, setAccessTokenInput] = useState('')
 
   const refresh = useCallback(async () => {
     const [nextSummary, nextSales] = await Promise.all([getSummary(), getSales()])
     setSummary(nextSummary); setSales(nextSales)
   }, [])
-  useEffect(() => { refresh().catch((e: Error) => setError(e.message)) }, [refresh])
+  useEffect(() => {
+    let active = true
+    async function initialize() {
+      try {
+        const status = await getAuthStatus()
+        if (!active) return
+        setAuthenticationRequired(status.required)
+        const token = getApiAccessToken()
+        if (status.required && !token) return
+        try {
+          await refresh()
+          if (active) setAuthenticated(true)
+        } catch (reason) {
+          setApiAccessToken('')
+          if (active) {
+            setError(status.required
+              ? 'The saved shop access token is invalid. Enter the owner token to continue.'
+              : reason instanceof Error ? reason.message : 'Could not load shop data.')
+            setAuthenticated(false)
+          }
+        }
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : 'Could not check shop access.')
+      } finally {
+        if (active) setAuthLoading(false)
+      }
+    }
+    void initialize()
+    return () => { active = false }
+  }, [refresh])
+
+  async function unlockShop(event: React.FormEvent) {
+    event.preventDefault()
+    setError('')
+    setApiAccessToken(accessTokenInput.trim())
+    try {
+      await refresh()
+      setAuthenticated(true)
+      setAccessTokenInput('')
+    } catch (reason) {
+      setApiAccessToken('')
+      setError(reason instanceof Error
+        ? reason.message
+        : 'Access token was rejected or the shop API is unavailable.')
+    }
+  }
+
+  function lockShop() {
+    setApiAccessToken('')
+    setAuthenticated(false)
+    setSummary({ today_sales: '0', transactions: 0, currency: 'INR' })
+    setSales([])
+  }
+
+  if (authLoading) {
+    return <main className="app-shell"><section className="auth-gate"><Store size={26}/><h1>Loading your shop…</h1></section></main>
+  }
+
+  if (authenticationRequired && !authenticated) {
+    return <main className="app-shell">
+      <header className="topbar"><div className="brand"><div className="brand-mark"><Store size={21}/></div><div><b>dukaan<span>ai</span></b><small>YOUR SHOP, SIMPLIFIED</small></div></div></header>
+      <section className="auth-gate">
+        <div className="auth-gate-icon"><KeyRound size={20}/></div>
+        <div className="eyebrow">OWNER ACCESS</div>
+        <h1>Unlock your shop</h1>
+        <p>Enter the shop access token configured by the owner or deployment administrator.</p>
+        <form onSubmit={unlockShop}>
+          <label htmlFor="shop-access-token">Shop access token</label>
+          <input id="shop-access-token" type="password" autoComplete="current-password" value={accessTokenInput} onChange={event => setAccessTokenInput(event.target.value)} required />
+          {error && <div className="notice error" role="alert">{error}</div>}
+          <button type="submit">Unlock shop</button>
+        </form>
+      </section>
+    </main>
+  }
 
   return <main className="app-shell">
     <header className="topbar">
       <div className="brand"><div className="brand-mark"><Store size={21}/></div><div><b>dukaan<span>ai</span></b><small>YOUR SHOP, SIMPLIFIED</small></div></div>
-      <div className="topbar-right"><span className="live-dot"/> Local workspace <div className="avatar">D</div></div>
+      <div className="topbar-right"><span className="live-dot"/> Local workspace {authenticationRequired && <button className="auth-lock-button" onClick={lockShop}>Lock shop</button>}<div className="avatar">D</div></div>
     </header>
     <section className="welcome"><div><div className="eyebrow">MONDAY · YOUR BUSINESS AT A GLANCE</div><h1>Good evening, <em>shop owner.</em></h1><p>Record sales, stock, Khata and shop costs from one command box.</p></div><div className="date-pill">Today <ArrowUpRight size={15}/></div></section>
     <section className="stats-grid">

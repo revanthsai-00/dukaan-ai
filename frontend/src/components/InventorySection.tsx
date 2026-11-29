@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Check, PackagePlus, RefreshCw, Send } from 'lucide-react'
-import { getInventory, receiveInventory, type InventoryItem, updateInventoryThreshold } from '../lib/api'
+import { getInventory, receiveInventory, receiveReviewedInventory, type AssistantItem, type InventoryItem, updateInventoryThreshold } from '../lib/api'
 import { INVENTORY_UPDATED_EVENT, notifyInventoryUpdated } from '../lib/inventoryEvents'
 import './inventory.css'
 
 const quantity = (value: string | number) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 }).format(Number(value || 0))
 export function InventorySection() {
   const [items, setItems] = useState<InventoryItem[]>([])
+  const [receiptDraft, setReceiptDraft] = useState<AssistantItem[] | null>(null)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -38,14 +39,36 @@ export function InventorySection() {
     setBusy(true)
     setError('')
     setMessage('')
+    setReceiptDraft(null)
     try {
       const receipt = await receiveInventory(text.trim())
-      setMessage(`Stock updated: ${receipt.items.map(item => `${quantity(item.quantity_on_hand)} ${item.product_name}`).join(', ')} on hand.`)
-      setText('')
-      notifyInventoryUpdated()
-      await refresh()
+      setReceiptDraft(receipt.items)
+      setMessage(receipt.reply || 'Review these products and quantities before adding stock.')
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not update inventory.')
+      setError(reason instanceof Error ? reason.message : 'Could not prepare a stock receipt.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function confirmReceipt() {
+    if (!receiptDraft?.length || busy) return
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      const receipt = await receiveReviewedInventory(receiptDraft)
+      setReceiptDraft(null)
+      setText('')
+      setMessage(`Stock updated: ${receipt.items.map(item => `${quantity(item.quantity_on_hand)} ${item.product_name}`).join(', ')} on hand.`)
+      notifyInventoryUpdated()
+      try {
+        await refresh()
+      } catch (reason) {
+        setError(`Stock was saved, but inventory refresh failed: ${reason instanceof Error ? reason.message : 'Refresh failed.'}`)
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not save the confirmed stock receipt.')
     } finally {
       setBusy(false)
     }
@@ -72,11 +95,11 @@ export function InventorySection() {
       <div><div className="eyebrow">STOCK ON HAND</div><h2 id="inventory-heading">Inventory</h2></div>
       <button className="icon-button" onClick={() => refresh().catch((reason: Error) => setError(reason.message))} aria-label="Refresh inventory"><RefreshCw size={17}/></button>
     </div>
-    <p className="inventory-intro">Record received goods to add stock. Each sale or confirmed Khata credit deducts stock automatically.</p>
+    <p className="inventory-intro">Review received goods before adding stock. Each sale or confirmed Khata credit deducts stock automatically.</p>
     <form className="inventory-receive" onSubmit={submit}>
       <label className="sr-only" htmlFor="inventory-received">Describe received stock</label>
-      <textarea id="inventory-received" value={text} onChange={event => setText(event.target.value)} placeholder="Try: Received 100 rice bags and 50 oil tins"/>
-      <button type="submit" disabled={busy || !text.trim()}>{busy ? 'Adding…' : 'Add received stock'} <Send size={14}/></button>
+      <textarea id="inventory-received" value={text} onChange={event => { setText(event.target.value); setReceiptDraft(null) }} placeholder="Try: Received 100 rice bags and 50 oil tins"/>
+      <button type="submit" disabled={busy || !text.trim()}>{busy ? 'Preparing…' : 'Review received stock'} <Send size={14}/></button>
     </form>
     <div className="inventory-examples">
       <button type="button" onClick={() => setText('Received 100 rice bags and 50 oil tins')}>“Received 100 rice bags and 50 oil tins”</button>
@@ -84,6 +107,15 @@ export function InventorySection() {
     </div>
     {message && <div className="notice success">{message}</div>}
     {error && <div className="notice error">{error}</div>}
+    {receiptDraft && <section className="inventory-review" aria-label="Review stock receipt" aria-live="polite">
+      <h3>Confirm received stock</h3>
+      <p>Nothing has been added yet. Check the detected products and quantities.</p>
+      <ul>{receiptDraft.map((item, index) => <li key={`${item.product_name}-${index}`}><strong>{item.product_name}</strong><span>{quantity(item.quantity)}</span></li>)}</ul>
+      <div className="inventory-review-actions">
+        <button type="button" className="inventory-review-cancel" disabled={busy} onClick={() => { setReceiptDraft(null); setMessage('Cancelled. No stock was added.') }}>Cancel</button>
+        <button type="button" disabled={busy || receiptDraft.some(item => !item.product_name.trim() || !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0)} onClick={() => void confirmReceipt()}>{busy ? 'Saving…' : 'Confirm and add stock'} <Check size={14}/></button>
+      </div>
+    </section>}
     {lowStockItems.length > 0 && <div className="inventory-low-stock" role="status">
       <AlertTriangle size={17} aria-hidden="true"/>
       <span><strong>Low stock alert:</strong> {lowStockItems.length} {lowStockItems.length === 1 ? 'item is' : 'items are'} at or below their restock thresholds.</span>
