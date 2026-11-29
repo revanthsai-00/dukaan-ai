@@ -4,7 +4,6 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from app.core.config import settings
 from app.db.session import get_db
 from app.models.inventory import InventoryItem
 from app.models.expense import Expense
@@ -31,11 +30,6 @@ def _business_day_bounds(report_date: date) -> tuple[datetime, datetime]:
 @router.get("/health")
 def health():
     return {"status": "ok", "service": "dukaan-ai-api"}
-
-@router.get("/auth/status")
-def auth_status():
-    return {"required": bool(settings.api_access_token)}
-
 
 @router.post("/assistant/command", response_model=AssistantCommandOut)
 def parse_assistant_command(payload: AssistantCommandInput, db: Session = Depends(get_db)):

@@ -1,5 +1,4 @@
 const API = import.meta.env.VITE_API_BASE_URL ?? ''
-const ACCESS_TOKEN_KEY = 'dukaan-shop-access-token'
 export type Sale = { id: number; product_name: string; quantity: string; unit_price: string; total_amount: string; payment_method: string | null; source_text: string; created_at: string }
 export type Summary = { today_sales: string; transactions: number; currency: string }
 export type DailySummary = { business_date: string; period_start: string; period_end: string; period_days: number; sales_total: string; transactions: number; cash_sales: string; upi_sales: string; card_sales: string; other_sales: string; unclassified_sales: string; credits_given: string; repayments_received: string; expenses_total: string; supplier_payments: string; cost_of_goods_sold: string; estimated_gross_profit: string | null; estimated_net_profit: string | null; cost_data_complete: boolean; unpriced_revenue: string; net_after_recorded_outflows: string }
@@ -26,21 +25,11 @@ export type CreditConversation = { conversation_id: string; status: string; repl
 export type DataQuery = { answer: string; rows: Array<Record<string, string | number | null>> }
 export type VoiceSaleReview = { intent: string; product_name: string | null; quantity: string | null; unit_price: string | null; payment_method: 'cash' | 'upi' | 'card' | 'other'; source_text: string; reply: string }
 
-export const getApiAccessToken = () => typeof window === 'undefined' ? '' : window.sessionStorage.getItem(ACCESS_TOKEN_KEY) ?? ''
-export const setApiAccessToken = (token: string) => {
-  if (typeof window !== 'undefined') {
-    if (token) window.sessionStorage.setItem(ACCESS_TOKEN_KEY, token)
-    else window.sessionStorage.removeItem(ACCESS_TOKEN_KEY)
-  }
-}
-
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getApiAccessToken()
   const response = await fetch(`${API}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init?.headers,
     },
   })
@@ -48,7 +37,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`)
   return data as T
 }
-export const getAuthStatus = () => request<{ required: boolean }>('/api/auth/status')
 export const getSummary = () => request<Summary>('/api/summary')
 export const getDailySummary = (periodDays = 1) => request<DailySummary>(`/api/daily-summary?period_days=${periodDays}`)
 export const getExpenses = () => request<Expense[]>('/api/expenses')

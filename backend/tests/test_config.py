@@ -6,6 +6,12 @@ from app.core.config import Settings
 
 
 class SettingsTests(unittest.TestCase):
+    def test_does_not_require_authentication_settings(self):
+        settings = Settings(_env_file=None, database_url="sqlite://")
+
+        self.assertFalse(hasattr(settings, "api_access_token"))
+        self.assertFalse(hasattr(settings, "app_environment"))
+
     def test_requires_database_url_instead_of_defaulting_to_localhost(self):
         with self.assertRaises(ValidationError):
             Settings(_env_file=None)

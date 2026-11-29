@@ -1,4 +1,3 @@
-import hmac
 import math
 import threading
 import time
@@ -31,18 +30,16 @@ class InMemoryRateLimiter:
         return None
 
 
-class ApiProtectionMiddleware(BaseHTTPMiddleware):
+class ApiRateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(
         self,
         app,
         *,
-        access_token: str,
         general_limit: int = 120,
         ai_limit: int = 12,
         window_seconds: int = 60,
     ) -> None:
         super().__init__(app)
-        self.access_token = access_token
         self.general_limit = general_limit
         self.ai_limit = ai_limit
         self.window_seconds = window_seconds
@@ -72,16 +69,5 @@ class ApiProtectionMiddleware(BaseHTTPMiddleware):
                 content={"detail": "Too many requests. Please wait before trying again."},
                 headers={"Retry-After": str(retry_after)},
             )
-
-        public_endpoint = path in {"/api/health", "/api/auth/status"}
-        if self.access_token and not public_endpoint:
-            expected = f"Bearer {self.access_token}"
-            supplied = request.headers.get("authorization", "")
-            if not hmac.compare_digest(supplied, expected):
-                return JSONResponse(
-                    status_code=401,
-                    content={"detail": "Shop access token is missing or invalid."},
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
 
         return await call_next(request)

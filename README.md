@@ -12,7 +12,7 @@ Voice-first bookkeeping for small shops. The React dashboard, FastAPI backend, a
 - Customer Khata/credit conversations that ask for missing details and require confirmation before saving.
 - Customer balances, credit and repayment history, and read-only questions about shop data.
 - In-app Khata follow-up reminders for unpaid credit due within seven days; new credit defaults to a 30-day due date, and reminders never contact customers automatically.
-- Optional single-owner API access token, with production startup requiring a configured token; no multi-user accounts or shop tenancy are implemented.
+- No login or API access token is required; the dashboard opens directly.
 - In-process API rate limits, with stricter limits on AI-backed request routes.
 - Persistent sales, credit, repayments, and in-progress Khata conversations in PostgreSQL.
 - Optional Wispr Flow desktop dictation; the app receives typed text and does not connect to a Wispr API.
@@ -48,7 +48,7 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-APP_ENVIRONMENT=development uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000
 ```
 
 Run the frontend in a third terminal:
@@ -60,7 +60,7 @@ npm run dev
 ```
 
 Open http://localhost:5173. Vite proxies `/api` requests to the local FastAPI server.
-Local development uses `APP_ENVIRONMENT=development` and does not require the shop access token. In production, set `APP_ENVIRONMENT=production` and configure a unique `API_ACCESS_TOKEN` with at least 32 characters; the dashboard prompts the owner for this token and keeps it in session storage.
+No environment mode or owner token is needed to start the backend. The API and dashboard are open to anyone who can reach the deployment.
 
 ## API endpoints
 
@@ -86,7 +86,7 @@ Local development uses `APP_ENVIRONMENT=development` and does not require the sh
 
 The daily summary uses the `Asia/Kolkata` business day. Historical sales without a recorded payment method remain unclassified; they are not assumed to be cash. Profit is estimated using weighted-average recorded supplier costs; it is withheld when a product sold that day has no recorded purchase cost.
 
-When `API_ACCESS_TOKEN` is configured, API routes require `Authorization: Bearer <token>` except `/api/health` and `/api/auth/status`. Production startup refuses an absent or shorter-than-32-character token. The in-memory limiter allows up to 120 API requests per minute and 12 requests per minute on AI-backed routes, per server process and remote peer; it is not shared across replicas and resets on restart. This is a single-owner access gate, not user accounts or tenant isolation. Keep production behind HTTPS and do not expose or log the token.
+The API has no authentication or login: anyone who can reach it can read and change shop data. Deploy only on a trusted/private network unless you add an external access-control layer. The in-memory limiter allows up to 120 API requests per minute and 12 requests per minute on AI-backed routes, per server process and remote peer; it is not shared across replicas and resets on restart. Rate limits do not replace authentication.
 
 AI guardrails include typed response schemas, domain validation, inventory checks, and explicit confirmation for Khata, voice sales, and voice stock receipts. Credit and stock-receipt prompts treat supplied text as untrusted data and serialize it separately from system instructions. An opt-in live-model evaluation checks benign credit/receipt extraction and prompt-injection attempts; it is not a complete prompt-injection defense, and live results depend on the configured model.
 
@@ -107,9 +107,9 @@ cd backend && RUN_LLM_EVALS=1 .venv/bin/python -m unittest discover -s tests -p 
 
 ## Deployment notes
 
-The root `docker-compose.yml` builds and starts the web app, API, and database; publish port `3000` to expose the main screen. Copy `.env.example` to `.env` and set a strong, unique `POSTGRES_PASSWORD`, `APP_ENVIRONMENT=production`, and a random `API_ACCESS_TOKEN` of at least 32 characters before deploying (for example, generate one with `openssl rand -hex 32`). Set `GROQ_API_KEY` for voice sale, stock-receipt, and Khata parsing. Do not commit `.env` or credentials.
+The root `docker-compose.yml` builds and starts the web app, API, and database; publish port `3000` to expose the main screen. Copy `.env.example` to `.env` and set a strong, unique `POSTGRES_PASSWORD` before deploying. Set `GROQ_API_KEY` only if you want AI parsing. Do not commit `.env` or credentials. No app access token is required.
 
-Make the GitHub repository public in its GitHub repository settings if the deployment evaluator needs to clone it. Deploy on a host that supports Docker Compose and persistent volumes; attach a durable volume for PostgreSQL data. This MVP is not production-hardened: it has only a shared single-owner token (not account-level authentication or tenant isolation), a process-local rate limiter (not shared across replicas), no database migrations, backup/restore drills, or audit trail, and a fixed shop timezone. Complete those controls before using it with multiple shops or sensitive real-world data.
+Make the GitHub repository public in its GitHub repository settings if the deployment evaluator needs to clone it. Deploy on a host that supports Docker Compose and persistent volumes; attach a durable volume for PostgreSQL data. This MVP is not production-hardened: the API has no authentication, rate limiting is process-local (not shared across replicas), and there are no database migrations, backup/restore drills, or audit trail; the shop timezone is fixed. Do not expose it publicly or use it for sensitive real-world data without adding appropriate access controls.
 
 ### Railway
 
@@ -118,8 +118,9 @@ Railway can build this repository using the root `Dockerfile`, which builds the 
 1. Push the repository to GitHub and create an empty Railway project.
 2. Add a Railway PostgreSQL database.
 3. Add one service from this GitHub repository. Leave the root directory as `/` so Railway detects the root `Dockerfile` and uses Docker to build the complete app instead of analyzing the repository with Railpack.
-4. On the app service, add `DATABASE_URL` using Railway's reference picker to select the PostgreSQL service's `DATABASE_URL`. If entering it manually, use `${{Postgres.DATABASE_URL}}`, replacing `Postgres` with the exact database service name. Make sure the database has this variable, both services are in the same Railway environment, and deploy/apply the staged variable change. The app automatically adapts Railway's standard PostgreSQL URL for its psycopg driver. Add `GROQ_API_KEY` only if you want AI features.
-5. In the service's networking settings, generate a public domain and set the service's target port to `8000`. The container uses Railway's `PORT` variable when provided.
-6. Attach persistent storage to PostgreSQL.
+4. On the app service, add `DATABASE_URL` using Railway's reference picker to select the PostgreSQL service's `DATABASE_URL`. If entering it manually, use `${{Postgres.DATABASE_URL}}`, replacing `Postgres` with the exact database service name. Make sure the database has this variable and both services are in the same Railway environment. The app automatically adapts Railway's standard PostgreSQL URL for its psycopg driver.
+5. Add `GROQ_API_KEY` to the app service only if you want AI features; it is not required for startup.
+6. In the service's networking settings, set the target port to `8000`. The container uses Railway's `PORT` variable when provided. Railway public domains expose this API without login: anyone with the URL can view and change shop data. Use a private deployment or add an external access-control layer before generating a public domain.
+7. Attach persistent storage to PostgreSQL.
 
 The GitHub repository is currently public. Railway deployment itself still requires connecting the repository and setting service variables in your Railway account.

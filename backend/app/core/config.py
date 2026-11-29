@@ -6,8 +6,6 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model: str = "qwen/qwen3.8-27b"
     frontend_origin: str = "http://localhost:5173"
-    api_access_token: str = ""
-    app_environment: str = "production"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @field_validator("database_url", mode="before")
