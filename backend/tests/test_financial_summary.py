@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -145,6 +145,67 @@ class FinancialSummaryTests(unittest.TestCase):
         self.assertEqual(report["unpriced_revenue"], "25.00")
         self.assertIsNone(report["estimated_gross_profit"])
         self.assertIsNone(report["estimated_net_profit"])
+
+    def test_daily_summary_accepts_trailing_period_days(self):
+        business_date = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        recent_created_at = datetime.combine(
+            business_date,
+            datetime.min.time(),
+            tzinfo=ZoneInfo("Asia/Kolkata"),
+        ).astimezone(timezone.utc)
+        older_date = business_date - timedelta(days=8)
+        older_created_at = datetime.combine(
+            older_date,
+            datetime.min.time(),
+            tzinfo=ZoneInfo("Asia/Kolkata"),
+        ).astimezone(timezone.utc)
+        with self.Session() as db:
+            db.add_all([
+                Sale(
+                    product_name="recent item",
+                    quantity=Decimal("1"),
+                    unit_price=Decimal("10"),
+                    total_amount=Decimal("10"),
+                    payment_method="cash",
+                    source_text="Recent sale",
+                    created_at=recent_created_at,
+                ),
+                Sale(
+                    product_name="older item",
+                    quantity=Decimal("1"),
+                    unit_price=Decimal("20"),
+                    total_amount=Decimal("20"),
+                    payment_method="cash",
+                    source_text="Older sale",
+                    created_at=older_created_at,
+                ),
+                Expense(
+                    amount=Decimal("3"),
+                    category="other",
+                    description="Recent expense",
+                    expense_date=business_date,
+                    created_at=recent_created_at,
+                ),
+                Expense(
+                    amount=Decimal("4"),
+                    category="other",
+                    description="Older expense",
+                    expense_date=older_date,
+                    created_at=older_created_at,
+                ),
+            ])
+            db.commit()
+
+        report_response = self.client.get("/api/daily-summary?period_days=7")
+        report = report_response.json()
+
+        self.assertEqual(report_response.status_code, 200)
+        self.assertEqual(report["period_days"], 7)
+        self.assertEqual(report["period_start"], str(business_date - timedelta(days=6)))
+        self.assertEqual(report["period_end"], str(business_date))
+        self.assertEqual(report["sales_total"], "10.00")
+        self.assertEqual(report["expenses_total"], "3.00")
+        self.assertEqual(self.client.get("/api/daily-summary?period_days=3651").status_code, 422)
 
     def test_expense_requires_a_positive_amount(self):
         invalid = self.client.post(

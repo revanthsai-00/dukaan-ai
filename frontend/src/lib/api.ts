@@ -1,7 +1,7 @@
 const API = import.meta.env.VITE_API_BASE_URL ?? ''
 export type Sale = { id: number; product_name: string; quantity: string; unit_price: string; total_amount: string; payment_method: string | null; source_text: string; created_at: string }
 export type Summary = { today_sales: string; transactions: number; currency: string }
-export type DailySummary = { business_date: string; sales_total: string; transactions: number; cash_sales: string; upi_sales: string; card_sales: string; other_sales: string; unclassified_sales: string; credits_given: string; repayments_received: string; expenses_total: string; supplier_payments: string; cost_of_goods_sold: string; estimated_gross_profit: string | null; estimated_net_profit: string | null; cost_data_complete: boolean; unpriced_revenue: string; net_after_recorded_outflows: string }
+export type DailySummary = { business_date: string; period_start: string; period_end: string; period_days: number; sales_total: string; transactions: number; cash_sales: string; upi_sales: string; card_sales: string; other_sales: string; unclassified_sales: string; credits_given: string; repayments_received: string; expenses_total: string; supplier_payments: string; cost_of_goods_sold: string; estimated_gross_profit: string | null; estimated_net_profit: string | null; cost_data_complete: boolean; unpriced_revenue: string; net_after_recorded_outflows: string }
 export type Expense = { id: number; amount: string; category: string; description: string; expense_date: string; created_at: string }
 export type InventoryItem = { id: number; product_name: string; quantity_on_hand: string; low_stock_threshold: string; updated_at: string }
 export type InventoryReceipt = { items: InventoryItem[] }
@@ -29,7 +29,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 export const getSummary = () => request<Summary>('/api/summary')
-export const getDailySummary = () => request<DailySummary>('/api/daily-summary')
+export const getDailySummary = (periodDays = 1) => request<DailySummary>(`/api/daily-summary?period_days=${periodDays}`)
 export const getExpenses = () => request<Expense[]>('/api/expenses')
 export const addExpense = (expense: { amount: string; category: string; description: string }) => request<Expense>('/api/expenses', { method: 'POST', body: JSON.stringify(expense) })
 export const parseAssistantCommand = (text: string) => request<AssistantCommand>('/api/assistant/command', { method: 'POST', body: JSON.stringify({ text }) })

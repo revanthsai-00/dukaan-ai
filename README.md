@@ -61,7 +61,7 @@ Open http://localhost:5173. Vite proxies `/api` requests to the local FastAPI se
 
 ## API endpoints
 
-- `GET /api/health`, `GET /api/summary`, `GET /api/daily-summary`, `GET /api/expenses`, `GET /api/sales`
+- `GET /api/health`, `GET /api/summary`, `GET /api/daily-summary?period_days=7`, `GET /api/expenses`, `GET /api/sales`; daily summary accepts trailing `period_days` from 1 to 3650 and defaults to today
 - `POST /api/assistant/command` — classify a shop command and extract a reviewable draft without saving it
 - `GET /api/inventory` — current product quantities and per-product low-stock thresholds
 - `PATCH /api/inventory/{item_id}/threshold` body: `{"low_stock_threshold":25}` — update a product's alert level

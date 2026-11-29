@@ -1,7 +1,7 @@
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from app.db.session import get_db
@@ -63,9 +63,15 @@ def summary(db: Session = Depends(get_db)):
 
 
 @router.get("/daily-summary", response_model=DailySummaryOut)
-def daily_summary(business_date: date | None = None, db: Session = Depends(get_db)):
+def daily_summary(
+    business_date: date | None = None,
+    period_days: int = Query(default=1, ge=1, le=3650),
+    db: Session = Depends(get_db),
+):
     report_date = business_date or datetime.now(BUSINESS_TIMEZONE).date()
-    start, end = _business_day_bounds(report_date)
+    period_start = report_date - timedelta(days=period_days - 1)
+    start, _ = _business_day_bounds(period_start)
+    _, end = _business_day_bounds(report_date)
     rows = db.execute(
         select(Sale.payment_method, func.sum(Sale.total_amount), func.count(Sale.id))
         .where(Sale.created_at >= start, Sale.created_at < end)
@@ -87,7 +93,7 @@ def daily_summary(business_date: date | None = None, db: Session = Depends(get_d
     )
     expenses_total = db.scalar(
         select(func.coalesce(func.sum(Expense.amount), 0))
-        .where(Expense.expense_date == report_date)
+        .where(Expense.expense_date >= period_start, Expense.expense_date <= report_date)
     )
     purchase_payments = db.scalar(
         select(func.coalesce(func.sum(SupplierPurchase.amount_paid), 0))
@@ -156,6 +162,9 @@ def daily_summary(business_date: date | None = None, db: Session = Depends(get_d
     estimated_net_profit = estimated_gross_profit - expenses_amount if estimated_gross_profit is not None else None
     return {
         "business_date": report_date,
+        "period_start": period_start,
+        "period_end": report_date,
+        "period_days": period_days,
         "sales_total": total_sales,
         "transactions": transactions,
         "cash_sales": totals["cash"],

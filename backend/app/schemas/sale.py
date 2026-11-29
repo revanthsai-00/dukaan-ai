@@ -27,6 +27,9 @@ class SaleOut(BaseModel):
 
 class DailySummaryOut(BaseModel):
     business_date: date
+    period_start: date
+    period_end: date
+    period_days: int
     sales_total: Decimal
     transactions: int
     cash_sales: Decimal
