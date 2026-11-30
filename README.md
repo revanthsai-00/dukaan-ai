@@ -23,11 +23,12 @@ Voice-first bookkeeping for small shops. The React dashboard, FastAPI backend, a
 Requires Docker Desktop or another Docker Compose-compatible runtime.
 
 ```bash
-cp .env.example .env
 docker compose up --build
 ```
 
 Open the app at http://localhost:3000. The backend API is at http://localhost:8000 and its interactive docs are at http://localhost:8000/docs.
+
+No `.env` file is required for the first start. Compose uses local PostgreSQL credentials and leaves `GROQ_API_KEY` empty by default. Copy `.env.example` to `.env` only when you want to override these placeholders or enable optional AI features.
 
 The app and dashboard start without a Groq key. The unified command router, Khata conversation parsing, and natural-language shop-data questions need `GROQ_API_KEY`; without it, those actions return an explicit “GROQ_API_KEY is not set” message. Add a key to `.env` only if you want those AI features. The key is never required to build or open the main screen. `DATABASE_URL` is required; the backend fails with a configuration error rather than silently trying `localhost` if it is missing.
 
